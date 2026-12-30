@@ -86,7 +86,13 @@ async function save() {
       if (r.status) S.status = newer(r.status);
       // v0.47.4: another game to read -> the script card, the packs card and the catalog show that game
       const instNow = r.bridge?.chat?.instance || "";
-      if (instNow !== instWas) { lists.instances = null; lists.modSettings = null; S.logs = r.logs || S.logs; renderNav(); if (tab === "game") render(); }
+      if (instNow !== instWas) {
+        lists.instances = null; lists.modSettings = null; lists.patchUpdates = []; lists.scriptUpdates = [];
+        S.logs = r.logs || S.logs; renderNav();
+        if (tab === "game") render();
+        if ($("#scriptAlert")) $("#scriptAlert").innerHTML = stripHtml();
+        refreshScripts().catch(() => {});
+      }
       else if (tab === "game" && was !== JSON.stringify(r.bridge?.mod?.linked) && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || "") ) render();
       else if (tab === "game" && document.activeElement?.type === "checkbox") render();
     }
@@ -2450,6 +2456,7 @@ function renderGame(root=main) {
   const cur = S.config.game.minecraft.logPath;
   if (cur && !S.logs.some((l) => l.path === cur)) logOpts.push([cur, cur]);
   root.innerHTML = pageHead("게임 연결", `허브가 게임을 읽고, 캐릭터 몸이 허브를 두뇌로 쓰게 이어 주는 곳이에요. 읽을 게임 · 설정은 세이브 <b>${esc(S.config.world)}</b>에 따로 기억돼요 (게임 폴더 위치만 모든 세이브 공통).`) +
+    (root === main && isMc ? patchNotice(true) : "") +
     `<div class="group">${mcRow("게임을 켜면 세션 자동 시작", "월드에 들어가거나 친구가 허브에 물어보면 시작해요. 직접 세션 종료를 누르면 그 게임을 끌 때까지는 다시 안 켜요", "autoSession")}
       ${numRow("게임을 끄면 세션 끝내기 (분)", "이만큼 지나면 끝내고 기억을 정리해요. 0이면 저절로 끝내지 않아요", `${mc}.autoStopMin`)}
       ${mcRow("다시 켜면 원래 있던 자리로", "끄면 모두 내 옆에 나타나요. 따라오던 친구는 그대로 옆에 있어요", "keepSpots")}
@@ -2521,10 +2528,11 @@ function instancesCard() {
     const kits = v.kits.filter((k) => (i.kits[k.id] || "none") !== "none").map((k) => {
       const st = i.kits[k.id] || "none", [cls, word] = KIT[st] || KIT.none;
       const btn = st === "original" ? `<button class="btn small primary" data-act="kitToggle" data-inst="${esc(i.name)}" data-kit="${esc(k.id)}" ${off}>넣기</button>` : st === "patched" ? `<button class="btn small" data-act="kitToggle" data-inst="${esc(i.name)}" data-kit="${esc(k.id)}" data-revert="1" ${off}>빼기</button>` : "";
+      const recommended = i.recommended?.includes(k.id);
       const hint = k.id === "playerengine-1.4.0-water" ? "상자 열기와 저장 후 종료가 멈추는 문제를 예방해요. 팩 재설치 후 다시 확인하세요."
         : k.id === "playerengine-1.4.0-snow" ? "Snow! Real Magic! 사용 팩 권장 · 동료가 눈 덮인 블록의 도구를 고를 때 강제 종료되는 문제를 막아요."
         : k.id === "playerengine-1.4.0-bobber" ? "선택 · 허브 낚시에는 필요 없어요" : "선택 · 모드 수정";
-      return `<div class="lrow flat"><span class="l-t"><b title="${esc(k.about || "")}">${esc(k.title)}</b><small>${esc(hint)}</small></span><span class="tag ${cls}">${esc(word)}</span>${btn}</div>`;
+      return `<div class="lrow flat"><span class="l-t"><b title="${esc(k.about || "")}">${esc(k.title)}</b><small>${esc(hint)}</small></span><span class="tag ${recommended ? "warn" : cls}">${recommended ? "권장" : esc(word)}</span>${btn}</div>`;
     }).join("");
     const prof = (id) => (v.profiles.find((p) => p.id === id) || {}).name || id;
     return `<div class="group-h inst-h">${esc(i.name)}${i.current ? ` <span class="role main">허브가 읽는 게임</span>` : ""}${i.running ? ` <span class="tag warn">켜져 있음</span>` : ""}</div>
@@ -2535,7 +2543,7 @@ function instancesCard() {
         ${sc.hasKubeJS && !(sc.installed && sc.current) ? i.current ? `<button class="btn small" data-act="showScripts">게임 연결 스크립트로 이동</button>` : `<button class="btn small primary" data-act="instScript" data-inst="${esc(i.name)}">스크립트 ${sc.installed ? "업데이트" : "넣기"}</button>` : ""}</div>
       ${(v.profiles || []).length ? `<label class="lrow flat"><span class="l-t"><b>팩 맞춤 규칙</b><small>${i.profile ? `감지: ${esc(prof(i.profile))}` : "감지된 팩 없음"}</small></span>
         <select data-packrules="${esc(i.name)}" aria-label="팩 맞춤 규칙">${[["auto", `자동${i.profile ? ` (${prof(i.profile)})` : " (없음)"}`], ...v.profiles.map((p) => [p.id, p.name]), ["off", "끔"]].map(([k, t]) => `<option value="${esc(k)}" ${i.rules === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>` : ""}
-      ${i.servercore?.found && !i.servercore.ok ? `<div class="lrow flat"><span class="l-t"><b>ServerCore 거리 제한</b><small>16칸 넘게 떨어진 동료가 1초에 한 번만 움직여요 (멀어지면 엄청 느려짐)</small></span><button class="btn small primary" data-act="instServercore" data-inst="${esc(i.name)}">고치기</button></div>` : i.servercore?.found ? `<div class="lrow flat"><span class="l-t"><b>ServerCore 거리 제한</b><small>동료는 빠져 있어요 ✓</small></span></div>` : ""}
+      ${i.servercore?.found && !i.servercore.ok ? `<div class="lrow flat"><span class="l-t"><b>ServerCore 거리 제한</b><small>16칸 넘게 떨어진 동료가 1초에 한 번만 움직여요 (멀어지면 엄청 느려짐)</small></span>${i.recommended?.includes("servercore") ? '<span class="tag warn">권장</span>' : ""}<button class="btn small primary" data-act="instServercore" data-inst="${esc(i.name)}">고치기</button></div>` : i.servercore?.found ? `<div class="lrow flat"><span class="l-t"><b>ServerCore 거리 제한</b><small>동료는 빠져 있어요 ✓</small></span></div>` : ""}
       ${kits}
     </div>
     ${m.bodyMod ? "" : `<p class="group-f">동료 모드가 없으면 캐릭터는 허브 목소리로만 말해요. 몸으로 움직이려면 이 팩의 mods 폴더에 Player2NPC · PlayerEngine (1.4.0) · Architectury를 넣어 주세요.</p>`}`;
@@ -2574,7 +2582,11 @@ const hitId=el=>el.dataset.bind || el.dataset.modset || el.dataset.slot || el.da
 function showHit() {
   if (!hitRow || hitRow.page!==tab || Date.now()>hitRow.until) return void (hitRow=null);
   let row;
-  if (hitRow.key) {
+  if (hitRow.patch) {
+    const el = [...main.querySelectorAll("[data-act=kitToggle],[data-act=instServercore]")].find(x =>
+      x.dataset.inst === hitRow.pack && (x.dataset.kit || "servercore") === hitRow.patch);
+    row = el?.closest(".lrow");
+  } else if (hitRow.key) {
     const el=[...main.querySelectorAll(HIT_FIELDS)].find(x=>hitId(x)===hitRow.key);
     if (el) { row=el.closest("label,button")||el; el.focus({preventScroll:true}); }
   } else {
@@ -2745,7 +2757,8 @@ async function saveAct(body) {
   try {
     const st = await api("POST", "/api/saves", body);
     Object.assign(S, { config: st.config, characters: st.characters, saves: st.saves, worlds: st.worlds, worldMemory: st.worldMemory, worldLore: st.worldLore, goals: st.goals, facts: st.facts, life: st.life, worldInfo: st.worldInfo, activeWorldInfo: st.activeWorldInfo, ...(st.status ? { status: st.status, current: st.current } : {}) });
-    lists.memory = null; logView = null; lists.modSettings = null;
+    lists.memory = null; logView = null; lists.modSettings = null; lists.instances = null;
+    refreshScripts().catch(() => {});
     render();
     return true;
   } catch (e) { toast(e.message, "error"); render(); return false; }
@@ -2873,13 +2886,19 @@ const actions = {
     } finally { updatePackCount(); }
   },
   async kitToggle(el) {
+    hitRow = null;
     const revert = el.dataset.revert === "1";
     if (!(await askOk(revert ? `'${el.dataset.inst}'에서 이 수정을 빼고 모드 파일을 원래대로 돌릴까요? (마인크래프트를 끈 상태여야 해요)` : `'${el.dataset.inst}'의 모드 파일에 이 수정을 넣을까요? (마인크래프트를 끈 상태여야 해요 · 원래 파일은 옆에 백업해 둬요)`))) return;
-    try { lists.instances = await api("POST", "/api/instances/kit", { instance: el.dataset.inst, kit: el.dataset.kit, revert }); render(); toast(revert ? "원래대로 돌렸어요. 게임을 켜면 적용돼요." : "수정을 넣었어요. 게임을 켜면 적용돼요.", "ok"); }
+    try { lists.instances = await api("POST", "/api/instances/kit", { instance: el.dataset.inst, kit: el.dataset.kit, revert }); await refreshScripts(true); render(); toast(revert ? "원래대로 돌렸어요. 게임을 켜면 적용돼요." : "수정을 넣었어요. 게임을 켜면 적용돼요.", "ok"); }
     catch (e) { toast(e.message, "error"); }
   },
   async instServercore(el) {
-    try { lists.instances = await api("POST", "/api/instances/servercore", { instance: el.dataset.inst }); render(); toast("고쳤어요. 게임을 다시 켜면(또는 /servercore reload) 적용돼요.", "ok"); } catch (e) { toast(e.message, "error"); }
+    hitRow = null;
+    try { lists.instances = await api("POST", "/api/instances/servercore", { instance: el.dataset.inst }); await refreshScripts(true); render(); toast("고쳤어요. 게임을 다시 켜면(또는 /servercore reload) 적용돼요.", "ok"); } catch (e) { toast(e.message, "error"); }
+  },
+  showPatch(el) {
+    hitRow = { page:"game", pack:el.dataset.pack, patch:el.dataset.patch, until:Date.now()+5000 };
+    openPage("game");
   },
   showScripts() {
     const row = $("#connectionScripts");
@@ -3663,7 +3682,33 @@ function setGroups(which) {
 }
 const setIds = () => setGroups().flatMap((g) => g[1].map((x) => x[0]));
 const pageNames = () => Object.fromEntries([...navGroups().flatMap((g) => g[1]), ["persona", "나"], ["world", "월드"], ["log", "지난 대화"], ...setGroups().flatMap((g) => g[1])]);
-const pageNeed = (id) => id === "game" ? scriptNeed() : id === "setup" || id === "hub" && setOf(tab) !== "hub" ? setupNeed() : null;
+const patchNames = {
+  "playerengine-1.4.0-snow": "눈 블록 충돌 방지",
+  "playerengine-1.4.0-water": "동료 물 탈출 멈춤 방지",
+  "playerengine-1.4.0-bobber": "낚시찌 등록 패치",
+  servercore: "ServerCore 거리 제한 해제",
+};
+function pendingPatches() {
+  return S.config.game.mode === "minecraft" ? (lists.patchUpdates || []).filter(p => p.recommended.length).sort((a,b) => Number(b.current)-Number(a.current)) : [];
+}
+function connectionNeed() {
+  const script = scriptNeed(), packs = pendingPatches();
+  if (!packs.length) return script;
+  const title = packs.map(p => p.name + " · " + p.recommended.map(id => patchNames[id]).join(", ")).join("\n");
+  return { text:script ? "업데이트" : "패치", title:[script?.title, title].filter(Boolean).join("\n") };
+}
+function patchNotice(settings = false) {
+  const packs = pendingPatches();
+  const optional = settings && lists.patchUpdates?.find(p => p.current && p.optional.length);
+  const pack = packs[0] || optional;
+  if (!pack) return "";
+  const ids = packs.length ? pack.recommended : pack.optional;
+  const label = !packs.length ? "선택 패치" : pack.current ? "권장 패치" : "다른 팩 권장 패치";
+  const more = packs.length > 1 ? " 외 " + (packs.length - 1) + "개 팩" : "";
+  const hint = !packs.length ? "허브 낚시에는 필요 없어요." : pack.running ? "게임을 완전히 종료한 뒤 적용해 주세요." : "게임을 켜기 전에 확인해 주세요.";
+  return `<div class="strip need" role="status" data-testid="patch-alert"><span class="grow"><b>${label} · ${esc(pack.name)}${more}</b><small>${esc(ids.map(id => patchNames[id]).join(" · "))} — ${hint}</small></span><button type="button" class="btn small primary" data-act="showPatch" data-pack="${esc(pack.name)}" data-patch="${esc(ids[0])}">패치 보기</button></div>`;
+}
+const pageNeed = (id) => id === "game" ? connectionNeed() : id === "setup" || id === "hub" && setOf(tab) !== "hub" ? setupNeed() : null;
 /** Every change of page goes through here. */
 function openPage(id) {
   id = lastSet[id] || OLD_PAGES[id] || id;
@@ -3915,7 +3960,7 @@ function quickHtml() {
 /** Only when something has to be done before the game can be played together. */
 function stripHtml() {
   const mode = S.config.game.mode, need = scriptNeed();
-  if (mode === "minecraft" && need) return `<div class="strip need"><span class="grow"><b>게임 연결 스크립트 · ${esc(need.text)}</b><small>${esc(need.title.split(" · ").slice(1).join(" · "))}</small></span><button type="button" class="btn small primary" data-act="goTab" data-tab="game">게임 연결 열기</button></div>`;
+  if (mode === "minecraft") return patchNotice() + (need ? `<div class="strip need"><span class="grow"><b>게임 연결 스크립트 · ${esc(need.text)}</b><small>${esc(need.title.split(" · ").slice(1).join(" · "))}</small></span><button type="button" class="btn small primary" data-act="goTab" data-tab="game">게임 연결 열기</button></div>` : "");
   if (mode === "general" && S.status.tale?.link) return `<div class="strip need" id="taleStrip" hidden><span class="grow"><b>${esc(S.status.tale.link === "bg3" ? "발더스 게이트 3" : "디스코 엘리시움")} 연결 모드</b><small>넣으면 대사와 선택지를 게임에서 바로 받아요. 게임을 끈 상태에서 누르세요.</small></span><span class="tale-mod" data-link="${esc(S.status.tale.link)}" data-need="1"></span></div>`;
   if (mode === "sims") return '<div class="strip need row" id="simsMod" hidden></div>';
   return "";
@@ -4047,10 +4092,11 @@ async function refreshScripts(afterAction = false) {
   const request = ++scriptCheck, instance = S.bridge?.chat?.instance;
   const r = await api("GET", "/api/bridge-status");
   if (request !== scriptCheck || instance !== S.bridge?.chat?.instance || S.config.game.mode !== "minecraft") return;
-  const before = JSON.stringify([scriptNeed(), lists.scriptUpdates || [], instance]);
+  const before = JSON.stringify([scriptNeed(), lists.scriptUpdates || [], lists.patchUpdates || [], instance]);
   S.bridge = { ...S.bridge, chat:r.chat };
   lists.scriptUpdates = r.others || [];
-  const changed = before !== JSON.stringify([scriptNeed(), lists.scriptUpdates, r.chat.instance]);
+  lists.patchUpdates = r.patches || [];
+  const changed = before !== JSON.stringify([scriptNeed(), lists.scriptUpdates, lists.patchUpdates, r.chat.instance]);
   if (!changed && !afterAction) return;
   lists.setup = null;
   if (changed && !afterAction) lists.instances = null;
@@ -4096,7 +4142,7 @@ function connect() {
   });
   // v0.47.3: the hub changed the save (the Minecraft world belongs to another save, or a question was answered)
   es.addEventListener("saves", async () => {
-    try { const st = await api("GET", "/api/state"); const status = S.status; S = st; S.status = st.status || status; lists.memory = null; logView = null; lists.instances = null; lists.modSettings = null; renderNav(); if (!main.contains(document.activeElement) || tab === "play") render(); } catch {}
+    try { const st = await api("GET", "/api/state"); const status = S.status; S = st; S.status = st.status || status; lists.memory = null; logView = null; lists.instances = null; lists.modSettings = null; refreshScripts().catch(() => {}); renderNav(); if (!main.contains(document.activeElement) || tab === "play") render(); } catch {}
   });
   es.addEventListener("audio", (e) => {
     const a = JSON.parse(e.data);

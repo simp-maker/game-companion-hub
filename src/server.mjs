@@ -30,7 +30,7 @@ import { EXTENSION_ORIGIN } from "./film.mjs";
 import { inspectPack, rememberPack, applyPack } from "./pack-setup.mjs";
 import { testChimeWav } from "./pcaudio.mjs";
 import { Catalog } from "./catalog.mjs";
-import { instanceMods, listKits, kitStatus, applyKit, gameRunningIn, PACK_PROFILES, servercoreStatus, servercoreFix } from "./modjar.mjs";
+import { instanceMods, listKits, createPatchCheck, applyKit, gameRunningIn, PACK_PROFILES, servercoreFix } from "./modjar.mjs";
 import { recipeNotes, addRecipeNotes, readQuests, questGoals } from "./modpack.mjs";
 import { barksOf, saveBarks, setBarkAudio, suggestMessages, parseSuggestions, barkDir } from "./barks.mjs";
 import { chatStatus, installChat, removeChat, modStatus, linkMod, unlinkMod, pseudoEmbedding, silentWavBase64 } from "./bridge.mjs";
@@ -174,6 +174,7 @@ export function createHub(store) {
   };
   const instanceDirs = () => games().map((g) => g.dir);
   const instanceByName = (name) => (games().find((g) => g.name === String(name || "")) || {}).dir || "";
+  const checkPatches = createPatchCheck();
   const instancesView = () => {
     const kits = listKits(kitRoot), cur = engine.instanceDir();
     return {
@@ -181,7 +182,7 @@ export function createHub(store) {
       profiles: Object.values(PACK_PROFILES).map((p) => ({ id: p.id, name: p.name })),
       instances: games().map(({ dir: d, name }) => {
         const mods = instanceMods(d), chat = chatStatus(d);
-        return { name, current: Boolean(cur) && path.resolve(d) === path.resolve(cur), running: gameRunningIn(d), mods: { p2n: mods.p2n, pe: mods.pe, kubejs: mods.kubejs, architectury: mods.architectury, bodyMod: mods.bodyMod }, profile: mods.profile || "", rules: String(store.config.game.minecraft.packRules?.[path.basename(d)] ?? "auto"), script: { hasKubeJS: chat.hasKubeJS, installed: chat.installed, current: chat.current }, servercore: servercoreStatus(d), kits: Object.fromEntries(kits.map((k) => [k.id, kitStatus(k, d).state])) };
+        return { name, current: Boolean(cur) && path.resolve(d) === path.resolve(cur), running: gameRunningIn(d), mods: { p2n: mods.p2n, pe: mods.pe, kubejs: mods.kubejs, architectury: mods.architectury, bodyMod: mods.bodyMod }, profile: mods.profile || "", rules: String(store.config.game.minecraft.packRules?.[path.basename(d)] ?? "auto"), script: { hasKubeJS: chat.hasKubeJS, installed: chat.installed, current: chat.current }, ...checkPatches(d, mods, kits) };
       }),
     };
   };
@@ -272,11 +273,18 @@ export function createHub(store) {
     // v0.35.2: the menu badge polls this (is the game script installed / current / running in the game?)
     if (m === "GET" && p === "/api/bridge-status") {
       const chat = chatStatus(engine.instanceDir());
-      const others = games().filter(g => !chat.instance || path.resolve(g.dir) !== path.resolve(chat.instance))
+      const packs = games(), kits = listKits(kitRoot);
+      const patches = [];
+      for (const { dir, name } of packs) {
+        const current = !!chat.instance && path.resolve(dir) === path.resolve(chat.instance);
+        const { recommended, optional } = checkPatches(dir, instanceMods(dir), kits);
+        if (recommended.length || optional.length) patches.push({ name, current, running: gameRunningIn(dir), recommended, optional });
+      }
+      const others = packs.filter(g => !chat.instance || path.resolve(g.dir) !== path.resolve(chat.instance))
         .map(g => ({name:g.name, script:chatStatus(g.dir)}))
         .filter(g => g.script.hasKubeJS && g.script.installed && !g.script.current)
         .map(g => g.name);
-      return json(res, 200, { chat, others });
+      return json(res, 200, { chat, others, patches });
     }
     if (m === "PUT" && p === "/api/config") {
       clearAuthRests();   // v0.47.1: a key may have been fixed

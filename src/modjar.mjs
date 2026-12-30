@@ -89,8 +89,8 @@ const scFile = (dir) => path.join(dir || "", "config", "servercore", "config.yml
 export function servercoreStatus(dir) {
   let text = "";
   try { text = fs.readFileSync(scFile(dir), "utf8"); } catch { return { found: false, ok: true }; }
-  const {on,listed}=activationRange(text);
-  return { found: true, ok: !on || listed, active: on, listed };
+  const {on,listed,at}=activationRange(text);
+  return { found: true, ok: !on || listed, active: on, listed, fixable: on && !listed && at >= 0 };
 }
 // Do not read "enabled" or edit an exclusion list belonging to another feature.
 function activationRange(text) {
@@ -135,6 +135,8 @@ export function instanceMods(instanceDir) {
     else if ((m = MOD_RE.pe.exec(f))) { out.pe = m[1]; out.peJar = path.join(instanceDir, "mods", f); }
     else if (MOD_RE.kubejs.test(f)) out.kubejs = true;
     else if (MOD_RE.architectury.test(f)) out.architectury = true;
+    else if (/^snowrealmagic(?:[-_.+].*)?\.jar$/i.test(f)) out.snowRealMagic = true;
+    else if (/^servercore(?:[-_.+].*)?\.jar$/i.test(f)) out.servercore = true;
     for (const pr of Object.values(PACK_PROFILES)) if (pr.detect.test(f)) out.profile = pr.id;
   }
   out.bodyMod = Boolean(out.p2n && out.pe);
@@ -168,8 +170,10 @@ export function kitJar(kit, instanceDir) {
 export function kitStatus(kit, instanceDir) {
   const jar = kitJar(kit, instanceDir);
   if (!jar) return { state: "none", jar: "" };
-  let entries;
-  try { entries = readZip(fs.readFileSync(jar)); } catch (e) { return { state: "other", jar, why: e.message }; }
+  try { return inspectKit(kit, jar, readZip(fs.readFileSync(jar))); }
+  catch (e) { return { state: "other", jar, why: e.message }; }
+}
+function inspectKit(kit, jar, entries) {
   let orig = 0, patched = 0;
   for (const k of kit.entries) {
     const e = entries.find((x) => x.name === k.name);
@@ -179,6 +183,35 @@ export function kitStatus(kit, instanceDir) {
   }
   const n = kit.entries.length;
   return { state: patched === n ? "patched" : orig === n ? "original" : "other", jar };
+}
+// All current kits target the same PlayerEngine jar. Keep only status strings between
+// menu polls. applyKit still verifies the actual bytes immediately before writing.
+export function createPatchCheck() {
+  const cache = new Map();
+  return (dir, mods, kits) => {
+    const jar = mods.peJar, matching = jar ? kits.filter(k => new RegExp(k.jar, "i").test(path.basename(jar))) : [];
+    let states = {};
+    if (matching.length) {
+      try {
+        const stat = fs.statSync(jar);
+        const stamp = JSON.stringify([stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs, matching.map(k => [k.id, k.entries])]);
+        const saved = cache.get(jar);
+        if (saved?.stamp === stamp) states = saved.states;
+        else {
+          const entries = readZip(fs.readFileSync(jar));
+          states = Object.fromEntries(matching.map(k => [k.id, inspectKit(k, jar, entries).state]));
+          cache.set(jar, { stamp, states });
+        }
+      } catch { states = Object.fromEntries(matching.map(k => [k.id, "other"])); }
+    }
+    const servercore = servercoreStatus(dir), recommended = [], optional = [];
+    if (mods.snowRealMagic && states["playerengine-1.4.0-snow"] === "original") recommended.push("playerengine-1.4.0-snow");
+    if (states["playerengine-1.4.0-water"] === "original") recommended.push("playerengine-1.4.0-water");
+    if (mods.bodyMod && mods.servercore && !servercore.ok && servercore.fixable) recommended.push("servercore");
+    if (states["playerengine-1.4.0-bobber"] === "original") optional.push("playerengine-1.4.0-bobber");
+    const statuses = Object.fromEntries(kits.map(k => [k.id, states[k.id] || "none"]));
+    return { kits: statuses, servercore, recommended, optional };
+  };
 }
 /** A game is running in this instance (its log or the game script's state file changed in the last 25 s). */
 export function gameRunningIn(instanceDir) {
