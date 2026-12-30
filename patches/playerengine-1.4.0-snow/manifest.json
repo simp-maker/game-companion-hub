@@ -1,0 +1,15 @@
+{
+  "id": "playerengine-1.4.0-snow",
+  "title": "PlayerEngine 1.4.0 눈 블록 충돌 방지",
+  "about": "Snow! Real Magic!이 있는 팩에서 동료가 눈 덮인 블록을 캘 도구를 고를 때 발생하는 강제 종료를 방지해요.",
+  "mod": "PlayerEngine",
+  "version": "1.4.0",
+  "jar": "^playerengine-forge-1\\.20\\.1-1\\.4\\.0\\.jar$",
+  "entries": [
+    {
+      "name": "com/player2/playerengine/automaton/utils/ToolSet.class",
+      "orig": "3494277f0ebbfa66452777a7a86668628a45270e8b97b0aa553b87067a3d5087",
+      "patched": "f566aa20e9fdd5343c60d04bd0bea8f492b68bd07de508b5890838601867d64e"
+    }
+  ]
+}

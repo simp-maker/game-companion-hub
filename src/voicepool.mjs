@@ -45,20 +45,34 @@ export class VoicePool {
     while (lane.waiting.length && lane.busy < this.slots(lane, lane.waiting[0].provider)) { lane.busy++; lane.waiting.shift().go(); }
   }
   /** ask(timeoutMs) -> audio. A slot is held only while a request runs, not during the pause before the next try. */
-  async make(provider, text, ask) {
+  async make(provider, text, ask, line = "-") {
     const lane = this.lane(provider), limit = this.timeoutFor(provider, text);
+    const fish = provider?.type === "fish";
+    // A slow free-tier synthesis loses its place when restarted. Spend the
+    // existing total budget on one wait. Fast transient errors still retry.
+    const slowQueue = fish && /^s3[\w.-]*-free$/i.test(provider.model || "");
     let spent = 0;
     for (let n = 1; ; n++) {
+      const queued = Date.now();
       await this.enter(lane, provider, n > 1);
       const at = Date.now();
-      let error;
+      let error, result;
       // all tries of one line together take at most one and a half waits, so a dead line does not hold up the next
-      try { return await ask(Math.max(1, Math.min(limit, limit * 1.5 - spent))); }
+      const budget = limit * 1.5 - spent;
+      try { result = await ask(Math.max(1, slowQueue ? budget : Math.min(limit, budget))); return result; }
       catch (e) { error = e; }
-      finally { spent += Date.now() - at; lane.busy--; this.pump(lane); }
+      finally {
+        const elapsed = Date.now() - at;
+        spent += elapsed; lane.busy--; this.pump(lane);
+        if (fish) {
+          const t = (error || result)?.voiceTiming;
+          const status = !error ? "ok" : error.timedOut ? "timeout" : error.status || "failed";
+          this.log(`Fish Audio #${line} try=${n} ${status} queueMs=${at-queued} requestMs=${elapsed} headersMs=${t?.headersMs ?? "-"} bodyMs=${t?.bodyMs ?? "-"}`);
+        }
+      }
       if (error.status === 429) { lane.fewer = Math.min(voiceSlots(provider) - 1, lane.fewer + 1); lane.fewerAt = Date.now(); }
       const rest = Math.max(this.pause * 2 ** (n - 1), Math.min(10_000, error.retryAfterMs || 0));
-      if (!worthRetry(error) || n >= this.tries || spent + rest >= limit * 1.5) { error.voiceTries = n; throw error; }
+      if (!worthRetry(error) || (slowQueue && error.timedOut) || n >= this.tries || spent + rest >= limit * 1.5) { error.voiceTries = n; throw error; }
       this.log(`voice: try ${n} failed (${String(error.message).slice(0, 160)}), again in ${rest} ms`);
       await wait(rest);
       spent += rest;

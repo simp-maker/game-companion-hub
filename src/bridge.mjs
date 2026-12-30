@@ -2994,8 +2994,29 @@ function companionHubStockDestination(e,j,list) {
   if (j.origin) j.stockTargets=wanted
   return best
 }
+// A hint is a remembered position, never permission to use a chest or load a chunk.
+function companionHubHintChests(e,j) {
+  let level=e.level, out=[], seen={}, o=j.origin || e
+  if (!j.hints || j.hintDim!=companionHubDim(e)) return out
+  let add = (x,y,z) => {
+    let key=[x,y,z].join(','), d=Math.hypot(x+0.5-o.x,y+0.5-o.y,z+0.5-o.z)
+    if (seen[key] || !(d<=97) || !level.hasChunk(x>>4,z>>4)) return false
+    seen[key]=true
+    let be=level.getBlock(x,y,z).entity
+    if (!be || !companionHubIsChest(level,be)) return false
+    out.push({be:be,x:x,y:y,z:z,d:d})
+    return true
+  }
+  j.hints.forEach(p=>companionHubTry(()=>{
+    let x=Number(p[0]),y=Number(p[1]),z=Number(p[2])
+    if (!add(x,y,z)) return
+    let mate=companionHubChestMate(level,x,y,z)
+    if (mate) add(mate[0],mate[1],mate[2])
+  }))
+  return out
+}
 function companionHubPickChest(e, j, server) {
-  let list = companionHubChests(e.level, e.x, e.y, e.z, 32)
+  let list = j.usingHints ? companionHubHintChests(e,j) : companionHubChests(e.level, e.x, e.y, e.z, 32)
   // v0.37: "I made a chest here, empty your pockets" - the chest by the player, not the nearest one to the companion
   // (11-28 21:18 Alex, 80 blocks off, put 56 clay into a village chest)
   if (j.nearPlayer && server && !j.at) {
@@ -3008,6 +3029,13 @@ function companionHubPickChest(e, j, server) {
   if (j.mode=='store' && !j.nearPlayer && (!j.at || j.why=='full' || j.why=='auto')) {
     j.origin={x:e.x,y:e.y,z:e.z,dim:companionHubDim(e)}
     let stocked=companionHubStockDestination(e,j,list)
+    if (!stocked && j.routed && !j.storeNone && j.hints) {
+      let extra=companionHubHintChests(e,j)
+      if (extra.length) {
+        j.usingHints=true
+        return companionHubStockDestination(e,j,extra)
+      }
+    }
     if (stocked || j.routed) return stocked
   }
   if (j.at) list = list.filter(c => Math.abs(c.x - j.at[0]) <= 1 && Math.abs(c.y - j.at[1]) <= 1 && Math.abs(c.z - j.at[2]) <= 1).concat(list.filter(c => !(Math.abs(c.x - j.at[0]) <= 1 && Math.abs(c.y - j.at[1]) <= 1 && Math.abs(c.z - j.at[2]) <= 1)))
@@ -3044,6 +3072,11 @@ function companionHubPickChest(e, j, server) {
     let score = (j.at && i == 0 && Math.abs(c.x - j.at[0]) <= 1 && Math.abs(c.z - j.at[2]) <= 1 ? 1000 : 0) + Math.min(hits, 50) * 2 + lb - c.d
     if (score > bestScore) { bestScore = score; best = c }
   })
+  if (!best && j.mode=='take' && j.hints && !j.usingHints) {
+    j.usingHints=true
+    j.origin={x:e.x,y:e.y,z:e.z,dim:companionHubDim(e)}
+    return companionHubPickChest(e,j,server)
+  }
   return best
 }
 function companionHubOtherOwned(c, name, level) {
@@ -3183,7 +3216,7 @@ function companionHubStoreNow(e, j) {
     if (j.origin && (j.walkAt || j.moved)) {
       let o=j.origin
       j.labAt={}
-      companionHubStockDestination(e,j,j.mine?companionHubSunShared(e,j,32,'delivery',o):companionHubChests(e.level,o.x,o.y,o.z,32))
+      companionHubStockDestination(e,j,j.usingHints?companionHubHintChests(e,j):j.mine?companionHubSunShared(e,j,32,'delivery',o):companionHubChests(e.level,o.x,o.y,o.z,32))
     }
     let want = (st, id) => {
       if (j.mine && (st.nbt || !left[id] || ((companionHubCfg.jobItems||{})[j.name.toLowerCase()]||[]).indexOf(id)>=0)) return 0
@@ -3282,16 +3315,16 @@ function companionHubStoreTick(server) {
     let stuck = Date.now() - j.bestAt > 5000   // not getting any closer
     if (dist <= 5.5 || (dist <= 7 && (stuck || Date.now() - j.startAt > 30000))) {
       if (j.walking) { companionHubTry(() => e.controller.cancelUserTask()); j.walking = false }
-      if (j.mode=='take') {
-        j.labAt={}
-        if (companionHubOtherOwned(j.chest,j.name,e.level) || (companionHubChestLab(e.level,j.chest,j)||{}).keep)
-          return companionHubStoreEnd(server,j,false,'private chest')
-      }
-      if (j.origin && (j.walkAt || j.moved)) {
+      if (j.origin && (j.usingHints || j.walkAt || j.moved)) {
         let c=j.chest
         let live=companionHubChests(e.level,c.x+0.5,c.y+0.5,c.z+0.5,1).find(t=>t.x==c.x && t.y==c.y && t.z==c.z)
         if (!live || companionHubOtherOwned(live,j.name,e.level)) return companionHubStoreEnd(server,j,false,'chest unavailable',j.moved)
         j.chest=live
+      }
+      if (j.mode=='take') {
+        j.labAt={}
+        if (companionHubOtherOwned(j.chest,j.name,e.level) || (companionHubChestLab(e.level,j.chest,j)||{}).keep)
+          return companionHubStoreEnd(server,j,false,'private chest')
       }
       let batch = companionHubTry(() => companionHubStoreNow(e, j)) || {}
       let moved=j.moved || {}
@@ -6375,7 +6408,12 @@ function companionHubFillCheck(level, job) {
   for (let cx = job.ox >> 4; cx <= (job.ox + job.w - 1) >> 4; cx++) for (let cz = job.oz >> 4; cz <= (job.oz + job.d - 1) >> 4; cz++)
     if (companionHubTry(() => level.hasChunk(cx, cz)) !== true) return 'too far away'
   for (let i = 0; i < job.cells.length; i++) {
-    if (!companionHubFillHas(level, job, job.cells[i])) continue
+    let c=job.cells[i], same=companionHubFillHas(level, job, c)
+    if (job.deckDim) {
+      // Extend only an intact recorded deck. Do not claim or clear later player additions.
+      if (i<job.had ? !same : !companionHubRoomFloor(level,job.ox+Number(c[0]),job.oy+Number(c[1]),job.oz+Number(c[2]))) return 'platform changed'
+    }
+    if (!same) continue
     hit++
     if (i < job.had) first++
   }
@@ -6482,6 +6520,32 @@ function companionHubYard(server, op) {
     return
   }
 }
+// Only loose vanilla snow on the floor is replaceable. Keep snow blocks,
+// carpets, plants, containers and all other occupied cells intact.
+function companionHubRoomFloor(level,x,y,z) {
+  let b=level.getBlock(x,y,z)
+  return b.blockState.isAir() || String(b.id)=='minecraft:snow'
+}
+// Vanilla single flowers with an actual pot variant. Leave named items and existing plants alone.
+function companionHubPotFlower(e,p) {
+  let level=e.level
+  if (String(level.getBlock(p[0],p[1],p[2]).id)!='minecraft:flower_pot') return ''
+  let st=companionHubStacks(e).find(s=>s && !s.isEmpty() && !s.nbt && !companionHubTry(()=>s.hasCustomHoverName()) &&
+    /^minecraft:(dandelion|poppy|blue_orchid|allium|azure_bluet|red_tulip|orange_tulip|white_tulip|pink_tulip|oxeye_daisy|cornflower|lily_of_the_valley|torchflower)$/.test(String(s.id)))
+  if (!st) return ''
+  let id='potted_'+companionHubShort(st.id), one=st.split(1)
+  let ok=companionHubTry(()=>{
+    level.getBlock(p[0],p[1],p[2]).set('minecraft:'+id)
+    return String(level.getBlock(p[0],p[1],p[2]).id)=='minecraft:'+id
+  })
+  if (ok) return id
+  companionHubTry(()=>{
+    let b=level.getBlock(p[0],p[1],p[2])
+    if (b.blockState.isAir() || String(b.id)=='minecraft:'+id) b.set('minecraft:flower_pot')
+  })
+  companionHubPut(e,[one])
+  return ''
+}
 function companionHubRoom(server, op) {
   let name = String(op.name), e = companionHubByName(server,name)
   if (!e || companionHubCfg.allowBuild === false || companionHubHandsBusy(name) || companionHubBusy(e)) return
@@ -6499,25 +6563,34 @@ function companionHubRoom(server, op) {
     return /^(furnace|crafting_table|lantern|flower_pot|bookshelf)$/.test(id) ? id : ''
   }
   let placed=[], found={}, spots=[], skipped={}, taken=companionHubCompanions(server).slice()
+  let storage=0, chestSpace=false, pots=[]
   server.getPlayerList().getPlayers().forEach(p => taken.push(p))
   let air = (x,h,z) => level.getBlock(x,h,z).blockState.isAir()
   let free = (x,z) => x>x0 && x<x1 && z>z0 && z<z1 && x!=cx && z!=cz &&
-    air(x,y,z) && air(x,y+1,z) && !companionHubCellTaken(taken,null,dim,x,y,z) &&
+    companionHubRoomFloor(level,x,y,z) && air(x,y+1,z) && !companionHubCellTaken(taken,null,dim,x,y,z) &&
     companionHubFree(level,x,y-1,z)=='solid' && !/magma|cactus|campfire/.test(String(level.getBlock(x,y-1,z).id))
   let walls = 0
   for (let x=x0; x<=x1; x++) for (let z=z0; z<=z1; z++) {
     if (x==x0 || x==x1 || z==z0 || z==z1) { if (!air(x,y,z)) walls++; continue }
-    let cat = category(companionHubShort(level.getBlock(x,y,z).id))
+    let floorId=String(level.getBlock(x,y,z).id)
+    for (let h=y;h<=Math.min(y+2,Number(b[4]));h++) {
+      let pot=h==y ? floorId : String(level.getBlock(x,h,z).id)
+      if (pot=='minecraft:flower_pot') pots.push([x,h,z])
+      if (pot=='minecraft:flower_pot' || /^minecraft:potted_/.test(pot)) found.flower_pot=true
+    }
+    if (/:(?:[a-z0-9_]+_)?(chest|barrel)$/.test(floorId) && !/ender_chest$/.test(floorId)) storage++
+    let cat = category(companionHubShort(floorId))
     if (cat) found[cat]=true
     if ((x==x0+1 || x==x1-1 || z==z0+1 || z==z1-1) && free(x,z)) spots.push([x,z])
   }
   if (walls < (x1-x0+z1-z0)*1.5) return
   let missing = () => ['crafting_table','furnace','bed'].filter(k => !found[k] && (k!='furnace' || companionHubCfg.placeFurnace !== false) && (k!='bed' || dim=='minecraft:overworld'))
-  let report = state => companionHubEvent({kind:'room',name:name,place:String(op.place),dim:dim,x:x0,y:y-1,z:z0,state:state,placed:placed,found:Object.keys(found),missing:missing(),skipped:skipped})
+  let report = state => companionHubEvent({kind:'room',name:name,place:String(op.place),dim:dim,x:x0,y:y-1,z:z0,state:state,placed:placed,found:Object.keys(found),missing:missing(),storage:storage,chestSpace:chestSpace,emptyPots:pots.length,skipped:skipped})
   let items = {}
   companionHubStacks(e).forEach(st => {
     if (!st || st.isEmpty() || !/^minecraft:/.test(String(st.id))) return
     let id = companionHubShort(st.id), cat = category(id)
+    if (id=='chest' && op.homeStorage && storage<2 && !st.nbt) cat='chest'
     if (!cat || found[cat] || /^potted_/.test(id) || items[cat]) return
     if (cat=='bed' && dim!='minecraft:overworld' || cat=='furnace' && companionHubCfg.placeFurnace === false) return
     // v0.66.2: only a renamed one is kept back (12-14 Zero's white bed, made and handed over by the player, was never
@@ -6526,7 +6599,7 @@ function companionHubRoom(server, op) {
     items[cat] = st
   })
   if (e.x<=x0+1 || e.x>=x1 || e.z<=z0+1 || e.z>=z1 || Math.abs(e.y-y)>1.2) {
-    if ((op.visit || Object.keys(items).length) && companionHubGoXZ && air(cx,y,cz) && air(cx,y+1,cz) && companionHubFree(level,cx,y-1,cz)=='solid') {
+    if ((op.visit || Object.keys(items).length) && companionHubGoXZ && companionHubRoomFloor(level,cx,y,cz) && air(cx,y+1,cz) && companionHubFree(level,cx,y-1,cz)=='solid') {
       let task = new companionHubGoXZ(cx,cz)
       if (companionHubSoftWalk(e,task,true)) { e.controller.runUserTask(task); report('walking'); return }
     }
@@ -6542,11 +6615,12 @@ function companionHubRoom(server, op) {
   let door = op.door && op.door.length == 3 ? [Number(op.door[0]), Number(op.door[2])] : null
   let walkway = (x,z) => door && ((door[0]==x0 || door[0]==x1) ? z==door[1] && Math.abs(x-cx)<=Math.abs(door[0]-cx) : x==door[0] && Math.abs(z-cz)<=Math.abs(door[1]-cz))
   let loose = (x,z) => x>x0 && x<x1 && z>z0 && z<z1 && !(x==cx && z==cz) && !walkway(x,z) &&
-    air(x,y,z) && air(x,y+1,z) && !companionHubCellTaken(taken,null,dim,x,y,z) &&
+    companionHubRoomFloor(level,x,y,z) && air(x,y+1,z) && !companionHubCellTaken(taken,null,dim,x,y,z) &&
     companionHubFree(level,x,y-1,z)=='solid' && !/magma|cactus|campfire/.test(String(level.getBlock(x,y-1,z).id))
+  let chestFits = (x,z) => !walkway(x,z) && ![[1,0],[-1,0],[0,1],[0,-1]].some(t=>/chest$/.test(String(level.getBlock(x+t[0],y,z+t[1]).id)))
   let looseSpots = []
   for (let x=x0+1; x<x1; x++) for (let z=z0+1; z<z1; z++) if (loose(x,z) && !spots.some(t => t[0]==x && t[1]==z)) looseSpots.push([x,z])
-  ;['bed','crafting_table','furnace','lantern','bookshelf','flower_pot','carpet'].forEach(cat => {
+  ;['bed','crafting_table','furnace','chest','lantern','bookshelf','flower_pot','carpet'].forEach(cat => {
     let st=items[cat]
     if (!st || st.isEmpty() || placed.length>=3) return
     let id=String(st.id)
@@ -6556,6 +6630,7 @@ function companionHubRoom(server, op) {
       let x=list[i][0], z=list[i][1], extra=i>=spots.length
       let ok1 = extra ? loose : free
       if (!ok1(x,z) || !near(x,z)) continue
+      if (cat=='chest' && !chestFits(x,z)) continue
       let wallX=x==x0+1 || x==x1-1
       let face=wallX ? facing(cx-x,0) : facing(0,cz-z)
       let head=null
@@ -6567,6 +6642,7 @@ function companionHubRoom(server, op) {
         face=facing(d[0],d[1]); head=level.getBlock(x+d[0],y,z+d[1])
       }
       let foot=level.getBlock(x,y,z), item=st.split(1)
+      let before=[foot,head].map(p=>p && p.blockState)
       let ok=companionHubTry(() => {
         if (head) {
           foot.set(id,{part:'foot',facing:face})
@@ -6576,17 +6652,34 @@ function companionHubRoom(server, op) {
         return String(level.getBlock(x,y,z).id)==id && (!head || String(level.getBlock(head.x,y,head.z).id)==id)
       })
       if (!ok) {
-        ;[foot,head].forEach(p => { if (p && String(level.getBlock(p.x,y,p.z).id)==id) level.getBlock(p.x,y,p.z).set('minecraft:air') })
+        ;[foot,head].forEach((p,k) => {
+          if (!p || String(level.getBlock(p.x,y,p.z).id)!=id) return
+          if (companionHubTry(()=>before[k].isAir())) level.getBlock(p.x,y,p.z).set('minecraft:air')
+          else companionHubTry(()=>level.setBlock(p.pos,before[k],50))
+        })
         companionHubPut(e,[item])
         skipped[cat] = 'could not set the block'
         return
       }
       if (cat=='crafting_table') companionHubTableAdd(dim,x,y,z)
+      if (cat=='flower_pot') pots.push([x,y,z])
+      if (cat=='chest') {
+        storage++
+        companionHubEvent({kind:'chestPlaced',name:name,ok:true,x:x,y:y,z:z,dim:dim,why:'room'})
+      }
       found[cat]=true; placed.push(companionHubShort(id))
       break
     }
     if (!found[cat] && !skipped[cat]) skipped[cat] = cat=='bed' && !tried ? 'no two free floor cells side by side' : 'no free spot'
   })
+  pots=pots.filter(p=>{
+    if (placed.length>=3 || !near(p[0],p[2])) return true
+    let planted=companionHubPotFlower(e,p)
+    if (!planted) return true
+    placed.push(planted)
+    return false
+  })
+  if (op.homeStorage && storage<2) chestSpace=spots.some(t=>free(t[0],t[1]) && near(t[0],t[1]) && chestFits(t[0],t[1]))
   if (op.rest && found.bed) companionHubRoomRest[name.toLowerCase()]=Date.now()+45000
   report('inside')
 }
@@ -6617,6 +6710,7 @@ function companionHubPutPiece(e, st, x, y, z, on, lx, lz, fits) {
       fp.setYRot(yaw); fp.setYHeadRot(yaw); fp.setXRot(on[1] < 0 ? 35 : on[1] > 0 ? -60 : 0)
       let at = new C.vec(x + 0.5 + on[0] * 0.5, y + 0.5 + on[1] * 0.5, z + 0.5 + on[2] * 0.5)
       let hit = new C.hit(at, face, new C.pos(x + on[0], y + on[1], z + on[2]), false)
+      if (String(level.getBlock(x,y,z).id)=='minecraft:snow') level.getBlock(x,y,z).set('minecraft:air')
       let res = item.getItem().place(new C.ctx(fp, C.hand.MAIN_HAND, item, hit))
       ok = res.consumesAction() === true
       if (!ok) why = 'does not go there'
@@ -6627,9 +6721,9 @@ function companionHubPutPiece(e, st, x, y, z, on, lx, lz, fits) {
     let id = String(level.getBlock(w[0], w[1], w[2]).id)
     if (id == w[3]) return
     mine.push(w)
-    if (!/:(air|cave_air|void_air)$/.test(w[3]) || !fits(w[0], w[1], w[2])) bad = true
+    if ((!/:(air|cave_air|void_air)$/.test(w[3]) && !(w[1]==y && w[3]=='minecraft:snow')) || !fits(w[0], w[1], w[2])) bad = true
   })
-  if (ok && mine.length && !bad) return ''
+  if (ok && !bad && mine.some(w=>!level.getBlock(w[0],w[1],w[2]).blockState.isAir())) return ''
   // 2 tell the clients, 16 no neighbour reacts, 32 nothing drops
   mine.forEach(w => companionHubTry(() => level.setBlock(new C.pos(w[0], w[1], w[2]), w[4], 50)))
   companionHubPut(e, [back])
@@ -6669,7 +6763,7 @@ function companionHubSetOut(server, op) {
   let near = (x, z) => Math.pow(e.x - x - 0.5, 2) + Math.pow(e.z - z - 0.5, 2) <= 81
   let holds = (x, h, z) => companionHubTry(() => level.getBlock(x, h, z).entity) ? true : false   // a chest, a furnace, a sign …
   let tight = (x, h, z) => { for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) if ((a || c) && (holds(x + a, h, z + c) || holds(x + a, h + 1, z + c))) return true; return false }
-  let room = (x, h, z) => { let n = 0; [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(t => { if (air(x + t[0], h, z + t[1]) && air(x + t[0], h + 1, z + t[1])) n++ }); return n }
+  let room = (x, h, z) => { let n = 0; [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(t => { if (companionHubRoomFloor(level,x+t[0],h,z+t[1]) && air(x + t[0], h + 1, z + t[1])) n++ }); return n }
   let spots = []   // [x, y, z, clicked side, look x, look z, score]
   let seed = 0
   for (let i = 0; i < name.length; i++) seed += name.codePointAt(i)
@@ -6679,7 +6773,7 @@ function companionHubSetOut(server, op) {
       if (!near(x, z)) continue
       let sides = []
       if (x == x0 + 1) sides.push([-1, 0]); if (x == x1 - 1) sides.push([1, 0]); if (z == z0 + 1) sides.push([0, -1]); if (z == z1 - 1) sides.push([0, 1])
-      let look = sides.length ? sides[(seed + x + z) % sides.length] : Math.abs(x - cx) >= Math.abs(z - cz) ? [x >= cx ? 1 : -1, 0] : [0, z >= cz ? 1 : -1]
+      let look = sides.length ? sides[Math.abs(seed + x + z) % sides.length] : Math.abs(x - cx) >= Math.abs(z - cz) ? [x >= cx ? 1 : -1, 0] : [0, z >= cz ? 1 : -1]
       let mix = ((seed + x * 7 + z * 13) % 5) * 0.1
       if (ceils) {
         let h = y + 2
@@ -6692,7 +6786,7 @@ function companionHubSetOut(server, op) {
           spots.push([x, y + 1, z, [t[0], 0, t[1]], t[0], t[1], 20 + mix]) })
         if (!/clock|shelf|shelves|wall_/.test(want)) continue
       }
-      if (!air(x, y, z) || !air(x, y + 1, z) || taken(x, y, z) || !solid(x, y - 1, z) || way(x, z) || (x == cx && z == cz) || /magma|cactus|campfire/.test(String(level.getBlock(x, y - 1, z).id))) continue
+      if (!companionHubRoomFloor(level,x,y,z) || !air(x, y + 1, z) || taken(x, y, z) || !solid(x, y - 1, z) || way(x, z) || (x == cx && z == cz) || /magma|cactus|campfire/.test(String(level.getBlock(x, y - 1, z).id))) continue
       let close = tight(x, y, z)
       if (wide && close) continue
       spots.push([x, y, z, [0, -1, 0], look[0], look[1], (sides.length ? 6 : 0) + (x == cx || z == cz ? -2 : 0) + (wide ? room(x, y, z) * 2 : 0) + (close ? -3 : 0) + mix])
@@ -6703,8 +6797,8 @@ function companionHubSetOut(server, op) {
       if (Math.abs(s) < 2) continue   // the way to the door stays open
       let x = dx + ox * a - oz * s, z = dz + oz * a + ox * s, h = y
       if (!near(x, z)) continue
-      if (!air(x, h, z)) h++; else if (air(x, h - 1, z)) h--
-      if (!air(x, h, z) || !air(x, h + 1, z) || taken(x, h, z) || !solid(x, h - 1, z)) continue
+      if (!companionHubRoomFloor(level,x,h,z)) h++; else if (companionHubRoomFloor(level,x,h-1,z)) h--
+      if (!companionHubRoomFloor(level,x,h,z) || !air(x, h + 1, z) || taken(x, h, z) || !solid(x, h - 1, z)) continue
       let under = String(level.getBlock(x, h - 1, z).id)
       if (/farmland|magma|cactus|campfire|leaves|_fence|_wall$|path$/.test(under) || companionHubTry(() => Boolean(level.getBlock(x, h - 1, z).entity)) === true) continue
       if ((companionHubCfg.protect || []).some(p => (!p.dim || p.dim == dim) && Math.abs(x - p.x) <= p.r && Math.abs(z - p.z) <= p.r && y >= p.y - 6 && y <= p.y + 12 && p.home != key)) continue
@@ -6872,6 +6966,11 @@ function companionHubShutTick(server) {
   })
 }
 companionHubOnTick('shut in', event => { if (companionHubTicks % 100 == 57) companionHubShutTick(event.server) })
+// Missing optional trim may be skipped. A hole in a required plan is unfinished.
+function companionHubSkipBuild(job,flags) {
+  job.skipped++
+  if (job.plan && (!job.room || job.fill) && !job.decor && !(flags & 1)) job.incomplete=true
+}
 function companionHubBuildTick(server) {
   let baseStep = Math.max(1, Math.min(4, Math.round(Number(companionHubCfg.buildSpeed || 2) / 2)))
   companionHubBuilds = companionHubBuilds.filter(job => {
@@ -6884,6 +6983,7 @@ function companionHubBuildTick(server) {
     job.absentSince = 0
     let perStep = job.free ? baseStep * 4 : baseStep   // v0.134.0: creative builds are bigger
     let level = e.level
+    if (job.deckDim && companionHubDim(e)!=job.deckDim) return companionHubBuildEnd(server,job,'failed','different dimension')
     if (job.resumeDim) {
       if (companionHubDim(e) != job.resumeDim) return companionHubBuildEnd(server, job, 'failed', 'different dimension')
       if (job.state == 'site') {
@@ -6981,7 +7081,7 @@ function companionHubBuildTick(server) {
       let x = job.ox + c[0], y = job.oy + c[1], z = job.oz + c[2]
       if (flags & 4) {   // v0.89.0: on the ground of its column (build_plan)
         let g = job.gy ? job.gy[x + ',' + z] : null
-        if (g === null || g === undefined) { job.skipped++; job.prevOk = false; job.i++; continue }
+        if (g === null || g === undefined) { companionHubSkipBuild(job,flags); job.prevOk = false; job.i++; continue }
         y = g + Number(c[1])
       }
       if ((flags & 2) && !job.prevOk) { job.i++; continue }
@@ -6991,12 +7091,12 @@ function companionHubBuildTick(server) {
         let old = level.getBlock(x, y, z), oldId = companionHubShort(String(old.id)), want = companionHubShort(String(c[3][0]).replace(/^=/, ''))
         let be0 = companionHubTry(() => old.entity)
         let hard = be0 && !/_banner$|_sign$|campfire$|^decorated_pot$/.test(oldId) && companionHubTry(() => be0.isEmpty()) !== true || oldId == 'bedrock' || oldId == 'water' || oldId == 'lava'
-        if (oldId != 'air' && hard) { job.skipped++; job.i++; done++; continue }
+        if (oldId != 'air' && hard) { companionHubSkipBuild(job,flags); job.i++; done++; continue }
         if (want == 'air' || oldId == want) {
           if (want == 'air' && oldId == 'air') { job.placed++; job.placedPos.push([x, y, z, 'air']); job.i++; continue }
           let ok0 = companionHubTry(() => { if (want == 'air') old.set('minecraft:air'); else if (c[4]) old.set(companionHubFullId(want), c[4]); return true }) === true
           if (ok0 && want == 'air' && !job.free) companionHubTry(() => companionHubPut(e, [Item.of(companionHubFullId(oldId), 1)]))
-          if (ok0) { job.placed++; job.placedPos.push([x, y, z, want]) } else job.skipped++
+          if (ok0) { job.placed++; job.placedPos.push([x, y, z, want]) } else companionHubSkipBuild(job,flags)
           job.i++; done++; job.progressAt = Date.now(); continue
         }
         if (oldId != 'air' && !companionHubCanPlace(level, x, y, z)) {
@@ -7006,12 +7106,13 @@ function companionHubBuildTick(server) {
       }
       if (job.fill) {   // v0.171.0: what stands already
         let has = companionHubFillHas(level, job, c)
+        if (job.deckDim && (job.i<job.had ? !has : !companionHubRoomFloor(level,x,y,z))) return companionHubBuildEnd(server,job,'failed','platform changed')
         if (has) { job.placed++; job.placedPos.push([x, y, z, (flags & 2) ? '' : has]); job.lastItem = has; job.prevOk = true; job.i++; continue }
       }
       if (job.clean && !companionHubCanPlace(level, x, y, z) && companionHubPlanOwn(level, x, y, z, job)) {   // v0.171.0: a leftover of the first try
         let old = level.getBlock(x, y, z), oldId = companionHubShort(String(old.id))
         if (c[3].some(g => String(g) == '=' + oldId)) { job.placed++; job.placedPos.push([x, y, z, oldId]); job.lastItem = oldId; job.prevOk = true; job.i++; continue }
-        if (companionHubTry(() => old.entity)) { job.skipped++; job.prevOk = false; job.i++; continue }
+        if (companionHubTry(() => old.entity)) { companionHubSkipBuild(job,flags); job.prevOk = false; job.i++; continue }
         if (companionHubTry(() => { old.set('minecraft:air'); return true }) === true && !job.free) companionHubPut(e, [Item.of(companionHubFullId(oldId), 1)])
       }
       let floor=Number(c[1])==0
@@ -7024,7 +7125,7 @@ function companionHubBuildTick(server) {
         job.placed++; job.placedPos.push([x,y,z]); job.i++; done++; job.prevOk=true; job.lastItem=material; continue
       }
       if (!dig && !companionHubCanPlace(level, x, y, z)) { let soft = companionHubSiteSoft(level, x, y, z, job); if (soft) companionHubClearSoft(server, e, level, x, y, z, soft, job) }   // v0.89.0
-      if (!dig && !(floor && job.marked && material=='water') && !companionHubCanPlace(level, x, y, z)) { job.skipped++; job.prevOk = false; job.i++; continue }
+      if (!dig && !(floor && job.marked && material=='water') && !companionHubCanPlace(level, x, y, z)) { companionHubSkipBuild(job,flags); job.prevOk = false; job.i++; continue }
       if (companionHubOccupied(server, x, y, z)) {
         // the builder itself stands there: step out to the ring around the site first
         if (e.x > x - 0.3 && e.x < x + 1.3 && e.z > z - 0.3 && e.z < z + 1.3 && !job.walking && companionHubGoXZ) {
@@ -7033,14 +7134,14 @@ function companionHubBuildTick(server) {
           companionHubTry(() => e.controller.runUserTask(new companionHubGoXZ(sp[0], sp[1])))
         }
         job.waitCell = (job.waitCell || 0) + 1
-        if (job.waitCell > 40) { job.skipped++; job.prevOk = false; job.i++; job.waitCell = 0 }
+        if (job.waitCell > 40) { companionHubSkipBuild(job,flags); job.prevOk = false; job.i++; job.waitCell = 0 }
         break
       }
       let key = c[3].join('|')
       // v0.93.0: flag 8 = a hub prop (the contest stand): its own block, nothing taken from the pockets
       let item = (flags & 2) ? job.lastItem : (flags & 8) ? companionHubShort(String(c[3][0]).replace(/^=/, '')) : job.free ? companionHubFreeItem(e, c[3], job.chosen[key]) : companionHubPick(e, c[3], job.chosen[key])
       if (!item) {
-        if (flags & 1) { job.skipped++; job.prevOk = false; job.i++; continue }
+        if (flags & 1) { companionHubSkipBuild(job,flags); job.prevOk = false; job.i++; continue }
         if (job.state != 'need' || job.needKey != key) {
           let n = 0
           for (let j = job.i; j < job.cells.length; j++) if (job.cells[j][3].join('|') == key && !(Number(job.cells[j][5]) & 2)) n++
@@ -7090,11 +7191,11 @@ function companionHubBuildTick(server) {
       if (ok) { job.placed++; job.placedPos.push([x, y, z, (flags & 2) ? '' : item]); job.lastItem = item; job.chosen[key] = item; job.prevOk = true
         // v0.57.2: what the hub builds counts as built for the path-finder (its structure penalty), like the player's blocks
         companionHubTry(() => { let st = companionHubPlacedCls.get(); let d = String(level.dimension); let q = new companionHubPosCls(x, y, z); if (!st.contains(d, q)) st.add(d, q) }) }
-      else { job.skipped++; job.prevOk = false; if (taken.length) companionHubPut(e, taken) }
+      else { companionHubSkipBuild(job,flags); job.prevOk = false; if (taken.length) companionHubPut(e, taken) }
       job.i++; done++; job.waitCell = 0; job.progressAt = Date.now(); job.state = 'building'; job.needKey = null
     }
     if (job.i >= job.cells.length) {
-      if (job.resumeDim && job.skipped) return companionHubBuildEnd(server, job, 'failed', 'unfinished blocks remain')
+      if (job.incomplete || (job.resumeDim && job.skipped)) return companionHubBuildEnd(server, job, 'failed', 'unfinished blocks remain')
       return companionHubBuildEnd(server, job, 'done', '')
     }
     return true
@@ -7255,6 +7356,7 @@ function companionHubBuildStart(server, op) {
   job.room = fixed && op.room === true && job.plan   // v0.160.0: furniture inside a house: level, on the floor, what stands there stays
   job.over = job.room && op.over === true; job.up = job.room && op.up === true   // v0.160.0
   job.fill = job.room && op.fill === true; job.had = Number(op.had || 0); job.clean = job.plan && fixed && !job.room && op.clean === true   // v0.171.0
+  job.deckDim = job.fill && op.deckDim ? String(op.deckDim) : ''
   job.level = null
   if (job.plan && !job.room && op.level) { let l = companionHubArr(op.level).map(q => [Number(q[0]), Number(q[1]), Number(q[2]), String(q[3] || '')]); if (l.length) job.level = l }
   job.marked=fixed && op.marked===true && job.cells.filter(c=>Number(c[1])==0).length==job.w*job.d
@@ -13476,6 +13578,11 @@ function companionHubOp(server, op) {
     companionHubStores = companionHubStores.filter(j => j.name.toLowerCase() != name.toLowerCase())
     // v0.37: a chest by the player can be far from the companion: more time to walk there
     companionHubStores.push({ id: Number(op.id), mode: kind, name: name, items: items, at: at, until: Date.now() + (op.nearPlayer ? 180000 : 90000), walking: false, why: String(op.why || ''), nearPlayer: Boolean(op.nearPlayer), pack: Boolean(op.pack), keepIds: companionHubStrs(op.keepIds).map(x => x.toLowerCase().replace('minecraft:', '')) })
+    if (!at && !op.nearPlayer && op.hints) {
+      let j=companionHubStores[companionHubStores.length-1]
+      j.hints=companionHubArr(op.hints).slice(0,8)
+      j.hintDim=String(op.hintDim)
+    }
   } else if (kind == 'come') {
     companionHubComeStart(server, op)
   } else if (kind == 'home') {

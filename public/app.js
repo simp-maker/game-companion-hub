@@ -495,7 +495,7 @@ function lifeHtml() {
     const parts = p?.parts || [];
     const done = parts.filter((x) => x.done).length;
     const k=c.name.toLowerCase(), r=l.routines?.[k], events=l.encounters?.[k] || [];
-    const habits = r && modeOf(c)!=="도우미" ? [r.hobby,({early:"아침형",day:"낮 활동",night:"야행성"})[r.rhythm],r.favorite && "좋아하는 아이템 "+r.favorite,r.wish && "오늘은 "+r.wish].filter(Boolean) : [];
+    const habits = r && modeOf(c)!=="도우미" ? [r.hobby,({early:"아침형",day:"낮 활동",night:"야행성"})[r.rhythm],r.favorite && "좋아하는 아이템 "+r.favorite,r.wish && "관심 있는 것 "+r.wish].filter(Boolean) : [];
     const debts=(l.loans||[]).filter(x=>x.borrower===c.name||x.lender===c.name).map(x=>x.borrower+" → "+x.lender+" · "+x.item+" ×"+x.n+" 반납 예정");
     if (l.loanPending?.names.includes(c.name)) debts.push("게임 확인 대기 · "+l.loanPending.desc+" · 중복 전송 방지 중");
     const issues=mc.peerConflict===false ? [] : Object.values(l.tensions||{}).filter(x=>x.names.includes(c.name) && ["hurt","offer"].includes(x.stage))
@@ -1602,6 +1602,7 @@ function recalledView(m) {
 }
 /** v0.94.0: what everybody's day was like. Closed by default: finding out by talking is the point. */
 function todayView(m) {
+  if (S.config.game.mode === "minecraft") return "";
   const t = m.today, energy = ["", "지쳤음", "낮음", "보통", "좋음", "아주 좋음"];
   const row = (label, v) => v ? `<p><b>${label}</b>${esc(v)}</p>` : "";
   return sec("오늘의 사정", "각자 자기 사정만 알고, 말로 꺼내야 다른 동료도 알게 돼요. 말수와 텐션, 혼자 있을 때 하려는 일에만 배어 나오고, 대답이 늦어지거나 부탁을 거절하는 이유가 되지는 않아요.",
@@ -2080,7 +2081,7 @@ function renderWork(root = main) {
           ${row("모자란 블록부터 구하기", "짓기 전에 통나무를 판자로 만들고, 나무를 베고, 돌을 캐요", `${mcfg}.buildPrep`)}
           ${row("집 지을 때 자리 물어보기", "재료를 확인하고 \"어디 지을까?\" 하고 물어요. 채팅 !구역을 두 번 쳐서 시작 모서리와 방향을 정하거나, \"알아서\"라고 하면 친구가 골라요. 취소는 !구역 취소예요", `${mcfg}.buildAskSite`)}
           ${row("건물 재료를 상자에서 꺼내 오기", "자기 상자, 공용 상자, 기지 상자 순서로 봐요. 다른 친구 상자는 건드리지 않아요", `${mcfg}.buildFromChest`)}
-          ${check("자유 시간에 자기 방 찾아가기 · 가구 제작과 배치", `${mcfg}.roomSetup`)}
+          ${check("자유 시간에 자기 방 꾸미기 · 가구 배치와 상자 마련 (최대 2개)", `${mcfg}.roomSetup`)}
           ${row("집 앞 정원 가꾸기", "갖고 있는 꽃과 랜턴을 문 양옆에 놓아요", `${mcfg}.ownGarden`)}
           ${row("집 앞 디딤길 만들기", "이끼나 양털 카펫을 최대 4칸 깔아요. 땅은 파지 않아요", `${mcfg}.ownPath`)}
         </div>
@@ -2327,7 +2328,7 @@ function renderRules(root = main) {
 function renderTalk(root = main) {
   const mc = S.config.game.mode === "minecraft", g = `config.game.${S.config.game.mode}`;
   root.innerHTML = pageHead("말투와 기분", saveNote("친구들이 어떤 느낌으로 말할지 정해요. 성격은 캐릭터에서 고쳐요.")) +
-    `<div class="group">${swRow("진짜 사람처럼 말하기", "하는 일 중계와 억지 농담을 줄이고, 내 기분을 살펴요", `${g}.personTalk`)}${todayRow()}${mc ? swRow("대사에서 내 이름 줄이기", "최근 여섯 줄 중 한 번만 불러요", `${g}.nameTrim`) : ""}</div>`;
+    `<div class="group">${swRow("진짜 사람처럼 말하기", "하는 일 중계와 억지 농담을 줄이고, 내 기분을 살펴요", `${g}.personTalk`)}${mc ? "" : todayRow()}${mc ? swRow("대사에서 내 이름 줄이기", "최근 여섯 줄 중 한 번만 불러요", `${g}.nameTrim`) : ""}</div>`;
 }
 const todayRow = () => swRow("오늘의 사정", "친구마다 기분, 컨디션, 하고 싶은 것을 하루 한 번 정해요 (요약 모델 1번)", `config.game.${S.config.game.mode}.todayLife`);
 function renderCost(root = main) {
@@ -2521,6 +2522,7 @@ function instancesCard() {
       const st = i.kits[k.id] || "none", [cls, word] = KIT[st] || KIT.none;
       const btn = st === "original" ? `<button class="btn small primary" data-act="kitToggle" data-inst="${esc(i.name)}" data-kit="${esc(k.id)}" ${off}>넣기</button>` : st === "patched" ? `<button class="btn small" data-act="kitToggle" data-inst="${esc(i.name)}" data-kit="${esc(k.id)}" data-revert="1" ${off}>빼기</button>` : "";
       const hint = k.id === "playerengine-1.4.0-water" ? "상자 열기와 저장 후 종료가 멈추는 문제를 예방해요. 팩 재설치 후 다시 확인하세요."
+        : k.id === "playerengine-1.4.0-snow" ? "Snow! Real Magic! 사용 팩 권장 · 동료가 눈 덮인 블록의 도구를 고를 때 강제 종료되는 문제를 막아요."
         : k.id === "playerengine-1.4.0-bobber" ? "선택 · 허브 낚시에는 필요 없어요" : "선택 · 모드 수정";
       return `<div class="lrow flat"><span class="l-t"><b title="${esc(k.about || "")}">${esc(k.title)}</b><small>${esc(hint)}</small></span><span class="tag ${cls}">${esc(word)}</span>${btn}</div>`;
     }).join("");

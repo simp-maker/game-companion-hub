@@ -261,8 +261,9 @@ export function parseChestCommand(part) {
     // modded ids keep their namespace ("store vinery:noir_wine 2" became "store everything")
     if (/^[a-z][a-z0-9_.-]*(:[a-z0-9_./-]+)?$/.test(w)) items.push([w, 0]);
   }
-  // a take of a modded id stays with the mod (machine steps plan "take create:zinc_ingot 2"); stores keep it
-  const named = items.filter((it) => it[0] !== "all" && (mode === "store" || !it[0].includes(":")));
+  // The relay understands namespaced ids. Handing "take mod:item" to the
+  // body mod leaves a job without an operation id or completion receipt.
+  const named = items.filter((it) => it[0] !== "all");
   if (mode === "take" && !named.length) return null;
   return { mode, items: mode === "store" && (!items.length || items.some((it) => it[0] === "all")) ? [] : named, at };
 }
@@ -333,6 +334,7 @@ export function roomBox(pl) {
   const eaves = !edge && (x === b.x0 + 1 || x === b.x1 - 1 || z === b.z0 + 1 || z === b.z1 - 1);
   return eaves ? { ...b, x0: b.x0 + 1, z0: b.z0 + 1, x1: b.x1 - 1, z1: b.z1 - 1 } : b;
 }
+const hasPotFlower = inv => Object.keys(inv).some(k=>inv[k]>0 && /^(?:minecraft:)?(?:dandelion|poppy|blue_orchid|allium|azure_bluet|red_tulip|orange_tulip|white_tulip|pink_tulip|oxeye_daisy|cornflower|lily_of_the_valley|torchflower)$/.test(k));
 const FURNITURE_RE = /^(?:crafting_table|furnace|lantern|flower_pot|bookshelf|\w+_(?:bed|carpet))$/;
 /** v0.160.0: what a creative world hands out: things that stand in a room (tools, ores and food stay work). */
 export const FREE_ITEM_RE = /^(?:crafting_table|furnace|smoker|blast_furnace|chest|barrel|lantern|soul_lantern|torch|flower_pot|bookshelf|lectern|loom|cartography_table|smithing_table|fletching_table|stonecutter|grindstone|composter|cauldron|bell|ladder|painting|item_frame|armor_stand|candle|\w+_(?:bed|carpet|candle|banner|sign))$/;
@@ -501,6 +503,7 @@ export function bedPlan(inv, color = "", want = 1) {
 import { companionHubWoodPlan } from "./woodcraft.mjs";
 import { handCraftPlan } from "./handcraft.mjs";
 import { locate, difference, cellsOp, merged } from "./rebuild.mjs";
+import { platformWork, platformTodo, finishPlatform } from "./platform.mjs";
 import { unfinishedOf, pickUnfinished, finishOp, finishNeed, bareName } from "./unfinished.mjs";
 import { footprint, placeNamed, besideSpot, meantInside, roomSpace, fitRoom } from "./siting.mjs";
 const woodOf = (inv) => {
@@ -1093,7 +1096,7 @@ export class ModBrain {
   /** The chest a piece may go into: its own first, then one of the base that is nobody's; near its home or itself. */
   pieceChest(name, body, pl) {
     const me = String(name).toLowerCase(), at = pl || body, near = (c) => (!c.dim || !body?.dim || c.dim === body.dim) && Math.min(Math.hypot(c.x - at.x, c.z - at.z), Math.hypot(c.x - body.x, c.z - body.z)) < 48;
-    const all = Object.values(this.store.life().chests || {}).filter((c) => near(c) && (!c.owner || String(c.owner).toLowerCase() === me));
+    const all = Object.values(this.store.life().chests || {}).filter((c) => near(c) && Math.abs(c.y-body.y)<=8 && c.free!==0 && (!c.owner || String(c.owner).toLowerCase() === me));
     return all.sort((a, b) => (b.owner ? 1 : 0) - (a.owner ? 1 : 0) || Math.hypot(a.x - body.x, a.z - body.z) - Math.hypot(b.x - body.x, b.z - body.z))[0] || null;
   }
   /** The next move for one piece. Returns "" (nothing to do now) or what was sent. walk(line) = how it gets there. */
@@ -2078,6 +2081,8 @@ export class ModBrain {
       const p = life.projects?.[me], inv = this.bodyOf(who)?.inv;
       if (p?.parts?.length && raw.project.done.length) {
         const houses = this.knownHouses(who);
+        const stage=this.engine.deckReady?.() && platformWork(life,who,this.bodyOf(who)?.dim);
+        if (stage) raw.project.done=raw.project.done.filter(n=>n!==stage.index+1);
         raw.project.done = raw.project.done.filter(n => {
           const text = p.parts[n - 1]?.text || "", bp = houseMilestone(text);
           if (!bp || !/\b(build|construct|finish)\b|짓|완성|건설/i.test(text)) return true;
@@ -2304,6 +2309,16 @@ export class ModBrain {
       let part = basic ? [basic[1],basic[3].replace(" ","_"),basic[2] || basic[4]].filter(Boolean).join(" ") : this.fixCommand(name, parts[i]), m;
       if (basic && keep.length) { later(parts.slice(i)); break; }
       part = this.gotoStand(name, part);   // v0.66.2
+      // PlayerEngine may wait indefinitely on "get" for the modded rod.
+      // Prefer a real, recently seen rod. An explicit craft stays a craft.
+      if (mc.chestHand!==false && (m=/^@?get\s+((?:[\w.-]+:)?lava_fishing_rod)(?:\s+(\d+))?$/i.exec(part))) {
+        const body=this.bodyOf(name), id=m[1].toLowerCase(), n=Number(m[2])||1;
+        const matches=k=>k===id || (id==="lava_fishing_rod" && k.endsWith(":"+id));
+        const held=Object.entries(body?.inv||{}).reduce((sum,[k,count])=>sum+(matches(k)?Number(count):0),0);
+        if (held>=n) continue;
+        const stock=this.knownStorage(name,body).flatMap(({c})=>Object.keys(c.items||{}).filter(k=>matches(k) && c.items[k]>=n-held))[0];
+        if (stock) part="take "+stock+" "+(n-held);
+      }
       const valley=this.engine.packProfile?.()?.id==="sunlit";
       const clean=part.replace(/^@/,"");
       { const old = source !== "player" && this.otherWorldWalk(clean);
@@ -2698,6 +2713,21 @@ export class ModBrain {
         continue;
       }
       // v0.89.0: the companion's own small project (plans.mjs): blocks first, then the player marks the spot, then the build
+      // "Place a fence around the perimeter" describes a whole railing, not a single block at the centre.
+      if (/^place_block\s+\w+_fence\b.*(?:perimeter|around|둘레|가장자리)/i.test(part) ||
+          /^build_plan\s+\S*(?:railings?|난간)\S*\b/i.test(part)) {
+        const stage=this.deckStage(name);
+        const coords=part.match(/-?\d+\s+-?\d+\s+-?\d+/)?.[0]?.split(/\s+/).map(Number);
+        const head=part.split("|")[0].toLowerCase();
+        const sameProject=stage && head.includes(bareName(stage.row).toLowerCase().replace(/[_ -]?(platform|deck)$/,""));
+        if (stage && (!coords || (coords[0]===stage.row.x && coords[2]===stage.row.z && Math.abs(coords[1]-stage.row.y)<=1)) &&
+            (source!=="player" || coords || sameProject)) {
+          part="finish_build "+bareName(stage.row);
+        } else if (/^place_block/i.test(part)) {
+          this.engine.hubNote(name,"(place_block) One coordinate cannot describe a perimeter. Use change_build on the existing structure.",30000);
+          continue;
+        }
+      }
       if ((m = /^build_plan(_at|_ready)?\b\s*(.*)$/i.exec(part))) {
         if (mc.allowBuild === false) { this.engine.log("hub", `${name}: build_plan refused (building is switched off)`); continue; }
         const r = this.planCommand(name, m[1] ? m[1].slice(1).toLowerCase() : "plan", m[2], parts, i, later, keep, { source, said: answer.message });
@@ -2909,7 +2939,10 @@ export class ModBrain {
         }
         // v0.158.0: it looked a moment ago and carries nothing the room still lacks: no use going again
         const looked = this.roomLooked?.get(me), inv = body.inv || {};
-        if (!(this.creative() && this.engine.siteReady?.()) && looked?.place === pl.name && Date.now() - looked.at < 10 * 60_000 && !Object.keys(inv).some((k) => inv[k] > 0 && FURNITURE_RE.test(k) && !looked.found.includes(furnitureKind(k)))) {
+        const stuck=this.roomStuck?.get(me);
+        if (source!=="player" && stuck?.place===pl.name && Date.now()-stuck.at<600000 && stuck.items.every(k=>inv[k]>0)) continue;
+        const chestReady=this.homeStorage() && inv.chest>0 && looked?.storage<2;
+        if (!chestReady && !(looked?.emptyPots && hasPotFlower(inv)) && !(this.creative() && this.engine.siteReady?.()) && looked?.place === pl.name && Date.now() - looked.at < 10 * 60_000 && !Object.keys(inv).some((k) => inv[k] > 0 && FURNITURE_RE.test(k) && !looked.found.includes(furnitureKind(k)))) {
           this.engine.log("hub", `${name}: furnish skipped (nothing in its pockets that ${pl.name} lacks)`);
           if (Date.now() - (looked.told || 0) > 5 * 60_000) {
             looked.told = Date.now();
@@ -3212,7 +3245,8 @@ export class ModBrain {
         const allStore = chest.mode === "store" && !chest.items.length;
         const packToo = allStore && pl && Date.now() - pl.at < 180_000 && PACK_TIDY_RE.test(String(pl.text || ""));
         const gifts = allStore ? this.giftIds(name) : [];
-        const id = request({ op: chest.mode, name, items: chest.items, ...(chest.at ? { x: chest.at[0], y: chest.at[1], z: chest.at[2] } : {}), ...(autoStore ? { why:"auto" } : {}), ...(nearPlayer ? { nearPlayer: true } : {}), ...(packToo ? { pack: true } : {}), ...(gifts.length ? { keepIds: gifts } : {}) });
+        const hints = !chest.at && !nearPlayer ? this.storageHints(name,chest) : [];
+        const id = request({ op: chest.mode, name, items: chest.items, ...(hints.length ? {hints,hintDim:this.bodyOf(name)?.dim} : {}), ...(chest.at ? { x: chest.at[0], y: chest.at[1], z: chest.at[2] } : {}), ...(autoStore ? { why:"auto" } : {}), ...(nearPlayer ? { nearPlayer: true } : {}), ...(packToo ? { pack: true } : {}), ...(gifts.length ? { keepIds: gifts } : {}) });
         if (id) {
           this.hands.set(me, { kind: chest.mode, id, at: Date.now(), dest: chest.at?.join(" "), dim: this.bodyOf(me)?.dim });
           hand(chest.mode, { id });
@@ -3518,10 +3552,26 @@ export class ModBrain {
     if (nk) keep.push(`follow ${nk}`);
     return "wait";
   }
+  deckStage(name) {
+    const b=this.bodyOf(name);
+    if (!b || this.mc().allowBuild===false || this.engine.worldAsk || !this.engine.deckReady?.()) return null;
+    const stage=platformWork(this.store.life(),name,b.dim);
+    return stage && Math.hypot(stage.row.x-b.x,stage.row.z-b.z)<=160 ? stage : null;
+  }
   unfinished(name, { any = false } = {}) {
     const b = this.posOf(name), e = this.engine;
     if (!b || !Number.isFinite(b.x) || this.mc().allowBuild === false || e.worldAsk || !e.finishReady?.()) return [];
-    return unfinishedOf(this.store.life().places || [], { name, x: b.x, z: b.z, dim: this.bodyOf(name)?.dim || "", busy: [...(this.building?.values() || [])].map((r) => r.finish || r.label), any });
+    const busy=[...(this.building?.values() || [])].map(r=>r.finish || r.label);
+    const list=unfinishedOf(this.store.life().places || [], {name,x:b.x,z:b.z,dim:this.bodyOf(name)?.dim || "",busy,any});
+    const stage=this.deckStage(name);
+    if (!stage) return list;
+    const row=stage.row;
+    if (any) return [row,...list];
+    // Keep a previous drawing for manual resumption without starting a second deck during this stage.
+    const base=bareName(row).toLowerCase().replace(/[_ -]?(platform|deck)$/,"");
+    const other=list.filter(p=>!base || bareName(p).toLowerCase()!==base);
+    if (row.halted || (row.finish?.tries||0)>=5 || busy.includes(row.name)) return other;
+    return [row,...other];
   }
   /** v0.171.0: a companion with nothing to do goes on with its unfinished build (no model call). true = it does. */
   finishIdle(c) {
@@ -3544,6 +3594,10 @@ export class ModBrain {
     if (!body || !Number.isFinite(body.x)) return no("not in the game");
     const row = pickUnfinished(this.unfinished(name, { any: true }), said, name);
     if (!row) return no("nothing unfinished", `There is no unfinished build${said ? ` called "${said}"` : ""} near you.`);
+    const stage=row.built && this.deckStage(name);
+    const deck=stage && stage.row===row ? platformTodo(stage,this.inventoryOf(name),this.creative()) : null;
+    if (row.built && !deck) return no("platform no longer active");
+    const target=deck ? {...row,todo:deck} : row;
     const free = this.creative(), title = bareName(row), step = `finish_build ${title}`, now = Date.now(), run = (this.finishRun ||= new Map()).get(me);
     const going = run && run.place === row.name && now - run.at < 40 * 60_000 ? run : { place: row.name, at: now, prep: false, walked: 0 };
     if (going !== run) {   // a new try
@@ -3553,7 +3607,7 @@ export class ModBrain {
     }
     if (!free && !going.prep && this.mc().buildPrep !== false) {
       going.prep = true;
-      const inv = this.inventoryOf(name), prep = Object.keys(inv).length ? this.houseMaterials(name, finishNeed(row), inv) : [];
+      const inv = this.inventoryOf(name), prep = Object.keys(inv).length ? this.houseMaterials(name, finishNeed(target), inv) : [];
       if (prep.length) {
         e.log("hub", `${name}: ${step} needs blocks first -> ${prep.join("; ")}`);
         later([...prep.slice(1), step, ...parts.slice(i + 1)]);
@@ -3569,13 +3623,14 @@ export class ModBrain {
       return "wait";
     }
     this.finishRun.delete(me);
-    const op = finishOp(row, { free });
+    const op = finishOp(target, { free });
     if (!op) return no("no drawing of it", `The drawing of ${title} is gone. Leave it.`);
-    const id = e.pushOp({ op: "build", name, bp: "plan", plan: true, ...(free ? { free: true } : {}), note: "이어 짓기", label: title, door: 0, sunk: false, avoid: [], ...op.op });
+    const id = e.pushOp({ op: "build", name, bp: "plan", plan: true, ...(free ? { free: true } : {}), note: "이어 짓기", label: title, door: 0, sunk: false, avoid: [], ...op.op, ...(deck?{deckDim:row.dim}:{}) });
     if (!id) return null;
     this.jobs.set(me, `build_plan ${title}`);
     (this.building ||= new Map()).set(me, { id, bp: "plan", label: title, spot: "", dim: row.dim || "", at: now, cleanup: row.cleanup || { keep: true }, prop: false, finish: row.name, resume: true, parts: row.parts || null, cells: op.op.fill ? null : op.op.cells });
-    e.log("hub", `${name}: goes on with ${row.name} at ${op.op.x} ${op.op.y} ${op.op.z} (${op.op.fill ? `${row.todo.placed} of ${row.todo.cells.length} stood` : "drawn again at its old place, level"})`);
+    if (deck) this.building.get(me).change={place:row.name,deck:{step:stage.step,index:stage.index,project:stage.project,total:deck.cells.length,waitLight:deck.waitLight}};
+    e.log("hub", `${name}: goes on with ${row.name} at ${op.op.x} ${op.op.y} ${op.op.z} (${op.op.fill ? `${target.todo.placed} of ${target.todo.cells.length} stood` : "drawn again at its old place, level"})`);
     return { id, bp: "plan" };
   }
   keepDesign(ev, active) {
@@ -3721,10 +3776,26 @@ export class ModBrain {
       const cells = placed.map((b) => [Number(b[0]), Number(b[1]), Number(b[2]), String(b[3])]);
       row.blocks = merged(row.blocks, cells);
       if (ev.state === "done" && c.parts) row.parts = c.parts;
+      if (c.deck) {
+        const completed=finishPlatform(this.store.life(),ev.name,c.deck,ev);
+        if (completed || (ev.state==="done" && c.deck.waitLight)) delete row.finish;
+        if (completed) e.add?.({kind:"event",type:"note",text:ev.name+" 프로젝트 진행 · "+c.deck.step+" 완료"});
+        e.emit?.("life",{life:this.store.life()});
+      }
       this.store.saveLife();
     }
-    e.add?.({ kind: "event", type: "note", text: `${ev.name}: ${active.label} ${ev.state === "done" && ev.placed ? `끝 (${ev.placed}블록)` : `안 됨 (${ev.reason || "막혀 있어요"})`}` });
     const plan = this.steps?.get(String(ev.name).toLowerCase());
+    if (c.deck && ev.state==="done" && plan?.waitBuild) {
+      plan.waitBuild=false;
+      if (plan.list.length) plan.ready=this.readyStep(String(ev.name).toLowerCase(),"build",ev.at);
+      else this.steps.delete(String(ev.name).toLowerCase());
+    }
+    if (c.deck && ev.state==="done" && c.deck.waitLight) {
+      e.add?.({kind:"event",type:"note",text:ev.name+" · 발판과 난간 설치, 랜턴이 더 필요해요"});
+      e.hubNote(ev.name,"(platform) Floor and railing in place. A lantern is still needed. Use finish_build "+active.label+" when ready.",0);
+      return;
+    }
+    e.add?.({ kind: "event", type: "note", text: `${ev.name}: ${active.label} ${ev.state === "done" && ev.placed ? `끝 (${ev.placed}블록)` : `안 됨 (${ev.reason || "막혀 있어요"})`}` });
     if (plan?.waitBuild) { plan.waitBuild = false; plan.ready = this.readyStep(String(ev.name).toLowerCase(), "build", ev.at); if (plan.list.length) return; }
     e.hubNote(ev.name, ev.state === "done" && ev.placed ? `(change done) ${active.label.replace(/고치기$/, "changed").replace(/놓기$/, "set down").replace(/^블록 빼기$/, "block taken away")} (${ev.placed} blocks${ev.skipped ? `, ${ev.skipped} not possible` : ""}).${receipt}` : `(change failed) ${ev.reason || "something is in the way there"}. Nothing was changed${ev.placed ? " beyond " + ev.placed + " blocks" : ""}; do not say it worked.`, 0);
   }
@@ -4857,7 +4928,7 @@ export class ModBrain {
     lines.push(`- Distances are real: walking 100 blocks takes about 20-30 seconds. Never say you are "right here" or "almost there" when your status shows you far away; say how far you are.`);
     lines.push(`- A message that starts with "${FREE_TAG}" was not said by ${user || "the owner"} or anyone: it is a silent signal from the game (the words after it are search keywords). Never answer it as if someone had spoken, never quote it.`);
     lines.push(`- Be honest about jobs: say what you are doing or about to do ("making it now", "I'll bring it over"), never that it is made, handed over or worn until a report or your pockets show it. If you cannot do it (no crafting table and no wood, not enough materials, full pockets), say so and ask ${user || "the owner"} or a friend - do not pretend. Deep underground there are no trees: never wander up to the surface for logs; ask for a crafting table or a log (\`borrow crafting_table 1\` / \`borrow log 2\` takes one from a friend near you${this.mc().borrowFromPlayer !== false ? ` or from ${user || "the owner"}` : ""}).`);
-    if (this.mc().idleQuirks !== false) lines.push(`- Vibe: your body has an idle mood that decides how it fidgets when you have nothing to do (bouncing on the spot, hopping about, spinning, looking around, sulking, dozing off ...). Pick it yourself from your character and what is going on: one of ${VIBES.join(", ")}. Add "vibe":"<word>" to your reply whenever it changes (when it is "not set yet", set it now); leave it out otherwise.`);
+    if (this.mc().idleQuirks !== false) lines.push(`- Vibe: your body has an idle mood that decides how it fidgets when you have nothing to do (bouncing on the spot, hopping about, spinning, looking around, sulking ...). Pick it yourself from your character and what is going on: one of ${VIBES.join(", ")}. Add "vibe":"<word>" to your reply whenever it changes (when it is "not set yet", set it now); leave it out otherwise.`);
     if (this.mc().perchWait !== false) lines.push(`- When ${user || "the owner"} climbs up high (a pillar, a tree, a tower top), you wait at the bottom by yourself (your body says "waiting below") - climbing after them strands you up there. Come up only when ${user || "the owner"} asks you to: command \`come_up\` (then you follow them up). Coming down again is fine: you take no fall damage.`);
     lines.push(`- Body language inside "message" (it plays on your body, it is not spoken): [bl:greeting] wave, [bl:nod_head], [bl:shake_head], [bl:victory] little dance, [bl:crouch] quick crouch, [bl:bow] crouch twice (the Minecraft way to say hi / thanks / sorry). Use one now and then when it fits, like a person would; a message may be only a gesture.`);
     const ready = readyBlock(this.store, actors);
@@ -4930,12 +5001,14 @@ export class ModBrain {
       if (me && independent(this.modeFor(me))) { live.push(this.moments.social.line(me)); const peers = this.moments.peerLine(me.name); if (peers) live.push(peers); }
       if (me && independent(this.modeFor(me))) {
         // v0.36.4: personal projects kept stalling (the companions follow the player most of the time)
-        const home = this.homeOf(me.name), own = this.ownChestsOf(me.name);
+        const home = this.roomOf(me.name,this.bodyOf(me.name)) || this.homeOf(me.name);
+        const own = this.ownChestsOf(me.name).filter(c=>!home || ((!home.dim || !c.dim || c.dim===home.dim) && Math.abs(c.y-home.y)<=8 && Math.hypot(c.x-home.x,c.z-home.z)<=Math.max(16,home.r||0)));
         const tips = [];
         if (this.mc().grabHand !== false && !this.roams(me.name)) tips.push(`while you follow ${user || "the owner"}, gather what your project needs on the way (\`follow_grab logs stone\` …) instead of only following`);
         tips.push(own.length ? `keep its materials in your own chest at (${own.map((c) => `${c.x} ${c.y} ${c.z}`).join("), (")})` : home ? `you may keep a chest of your own in "${home.name}" (${home.x} ${home.y} ${home.z}${home.protect ? ", the base" : ", your house"}): stand there and \`claim_chest\` (it takes the free chest next to you or puts down one you carry)` : `once your house stands or the player has a base, you can keep a chest of your own there`);
         if (this.mc().allowBuild !== false) {
           const room=this.roomOf(me.name,this.bodyOf(me.name)), info=this.rooms?.get(me.name.toLowerCase());
+          if (room && this.mc().roomSetup!==false && info?.place===room.name && info.emptyPots) tips.push('Your room has an empty flower pot. Bring a small flower like a poppy or dandelion when you find one and use furnish.');
           if (room && this.mc().roomSetup!==false) tips.push(`use your home at ${room.x} ${room.z} for crafting, smelting, storage and rest. ${info?.place===room.name ? "Inside: "+(info.found.join(", ")||"empty")+". Missing: "+(info.missing.join(", ")||"nothing essential") : "Check what is inside"}. Get a missing item, then use furnish. Add your own decor`);
           else if (!room && !this.knownHouses(me.name).length) {
             const used=(this.store.life().places || []).map(p=>p.name?.split("'s ")[1]);
@@ -4983,7 +5056,6 @@ export class ModBrain {
     if (this.mc().personTalk !== false) {
       const cast = opts.group ? actors : me ? [this.store.characters?.find((c) => c.name === me.name) || me] : [];
       live.push(realClock(user || "the player", cast));
-      live.push(...(this.engine.todayLines?.(cast.map((c) => c.name)) || []));   // v0.94.0
       live.push(...String(this.engine.late?.lines?.() || "").split("\n").filter(Boolean).map((l) => "- " + l));   // v0.141.0
       const skip = [user, nick, ...this.embodied().flatMap((c) => namesOf(c))];
       const worn = cast.map((c) => [c.name, wornOut(talk.filter((e) => e.kind === "line" && e.who === c.name).map((e) => e.text), skip)]).filter(([, t]) => t);
@@ -5282,10 +5354,14 @@ export class ModBrain {
       [p.house.w,p.house.d].every(n => n>=5 && n<=13))
       .sort((a,b) => Math.hypot(a.x-body.x,a.z-body.z)-Math.hypot(b.x-body.x,b.z-body.z))[0];
   }
+  homeStorage() {
+    const mc=this.mc();
+    return mc.roomSetup!==false && mc.chestHand!==false && mc.baseChests!==false && mc.sortMakeChests!==false;
+  }
   sendRoom(name,pl,visit,rest) {
     const b=roomBox(pl), key=String(name).toLowerCase();
     this.roomSent ||= new Map();
-    const id=this.engine.pushOp({op:"furnish",name,owner:pl.owner,place:pl.name,dim:pl.dim,visit,rest,
+    const id=this.engine.pushOp({op:"furnish",name,owner:pl.owner,place:pl.name,dim:pl.dim,visit,rest,homeStorage:this.homeStorage(),
       box:[b.x0,b.y0,b.z0,b.x1,b.y1,b.z1],door:Array.isArray(pl.house?.door) ? pl.house.door : 0});
     if (id) this.roomSent.set(key,{at:Date.now(),id,visit,rest,box:b});
     return id;
@@ -5308,6 +5384,7 @@ export class ModBrain {
     if (Date.now() - ((this.roomFreeAt ||= new Map()).get(key) || 0) < 3 * 60_000) return false;
     const inv = this.bodyOf(ev.name)?.inv || {}, found = ev.found || [], carries = (k) => Object.keys(inv).some((i) => inv[i] > 0 && furnitureKind(i) === k);
     const lack = [...(ev.missing || []), ...["lantern", "bookshelf", "flower_pot"].filter((k) => !found.includes(k))].filter((k) => !carries(k)).slice(0, 3);
+    if (ev.emptyPots>0 && !hasPotFlower(inv) && lack.length<3) lack.push("poppy");
     if (!lack.length) return false;
     this.roomFreeAt.set(key, Date.now());
     const got = lack.filter((k) => this.giveFree(ev.name, k === "bed" ? "white_bed" : k, 1, true));
@@ -5320,26 +5397,27 @@ export class ModBrain {
     const pl=this.roomOf(ev.name, {dim:ev.dim,x:ev.x,z:ev.z});
     if (!pl || ev.place!==pl.name || ev.x!==(sent.box?.x0 ?? pl.house.x) || ev.y!==pl.house.y || ev.z!==(sent.box?.z0 ?? pl.house.z)) return;
     if (ev.state==="walking") { sent.walking=true; return; }
-    (this.roomLooked ||= new Map()).set(key,{at:Date.now(),place:pl.name,found:ev.found || [],missing:ev.missing || [],told:this.roomLooked?.get(key)?.told || 0});
+    (this.roomLooked ||= new Map()).set(key,{at:Date.now(),place:pl.name,storage:ev.storage,emptyPots:ev.emptyPots,found:ev.found || [],missing:ev.missing || [],told:this.roomLooked?.get(key)?.told || 0});
     if (ev.state!=="inside") { (this.roomOut ||= new Map()).set(key,Date.now()); return; }   // v0.158.0: no way in: not asked again every few seconds
     this.roomOut?.delete(key);
     this.rooms ||= new Map();
-    this.rooms.set(key,{place:pl.name,at:Date.now(),found:ev.found || [],missing:ev.missing || []});
+    this.rooms.set(key,{place:pl.name,at:Date.now(),storage:ev.storage,emptyPots:ev.emptyPots,chestSpace:ev.chestSpace===true,found:ev.found || [],missing:ev.missing || []});
     if (sent.rest || sent.visit) (this.roomVisit ||= new Map()).set(key,Date.now());
     if (ev.placed?.length) this.engine.add({kind:"event",type:"note",text:`${ev.name} 방에 배치 · ${ev.placed.join(", ")}`});
     // v0.66.3 (12-14 18:35: the player HAD made and handed Zero the bed): a carried thing the room could not take is
     // said - hub log, session note once, and the companion stops trying the same thing (room sweep waits 10 min)
     const skipped = Object.entries(ev.skipped || {});
+    if (!skipped.length) this.roomStuck?.delete(key);
     if (skipped.length) {
       const why = skipped.map(([k, r]) => `${k}: ${r}`).join(", ");
       this.engine.log("hub", `${ev.name}: furnish could not place what it carries (${why})`);
       this.roomStuck ||= new Map();
       const prev = this.roomStuck.get(key);
       if (!prev || prev.why !== why || Date.now() - prev.at > 10 * 60_000) {
-        this.roomStuck.set(key, { at: Date.now(), why });
+        this.roomStuck.set(key, { at: Date.now(), why, place:pl.name, items:skipped.map(([k])=>k) });
         const ko = skipped.map(([k, r]) => `${k === "bed" ? "침대" : k} (${/named/.test(r) ? "이름 붙은 아이템이라 안 놓음" : /side by side|free spot/.test(r) ? "놓을 빈 바닥이 없음" : "블록 설치 실패"})`).join(", ");
         this.engine.add({ kind: "event", type: "note", text: `${ev.name}: 집에 못 놓음 · ${ko}` });
-        this.engine.hubNote(ev.name, `(room) You carry ${skipped.map(([k]) => k).join(" / ")} but it could not go into ${pl.name} (${why}). Do not walk back and forth for it: tell ${this.engine.gameStatus?.playerName || "the player"} in one short line (e.g. the house is full) and do something else.`, 0);
+        this.engine.hubNote(ev.name, `(room) You carry ${skipped.map(([k]) => k).join(" / ")} but it could not go into ${pl.name} (${why}). Do not walk back and forth or keep reporting it. Leave it for now. If asked, describe only what failed, without assuming the whole house is full.`, 0);
       }
     }
     for (const k of ev.placed || []) this.pieceGone(ev.name, k);
@@ -5394,7 +5472,8 @@ export class ModBrain {
         if (did) continue;
       }
       const known=last?.place===pl.name && now-last.at<600000 ? last : null;
-      const carried=Object.keys(inv).some(k=>inv[k]>0 && /^(crafting_table|furnace|lantern|flower_pot|bookshelf|\w+_(bed|carpet))$/.test(k) &&
+      const needsChest=this.homeStorage() && (!known || (known.storage<2 && known.chestSpace));
+      const carried=(known?.emptyPots && hasPotFlower(inv)) || (needsChest && inv.chest>0) || Object.keys(inv).some(k=>inv[k]>0 && /^(crafting_table|furnace|lantern|flower_pot|bookshelf|\w+_(bed|carpet))$/.test(k) &&
         !known?.found.includes(k.endsWith("_bed")?"bed":k.endsWith("_carpet")?"carpet":k));
       const bedtime=night && this.store.life().routines?.[me]?.rhythm!=="night";
       const visit=now-(this.roomVisit?.get(me)||0)>300000 && (bedtime || carried || !known);
@@ -5420,6 +5499,16 @@ export class ModBrain {
           }
           continue;
         }
+        // Only after a live room scan, with a free wall spot and spare wood in the owner's pockets.
+        if (needsChest && !inv.chest && !cur.hostile && !this.engine.worldAsk && !this.playerWaiting() &&
+            now-(this.roomCraft?.get(me+"|chest")||0)>120000) {
+          const {logs}=woodOf(inv);
+          if (wood+logs*4>=8 && this.engine.pushOp({op:"makeChest",name:c.name,n:1})) {
+            (this.roomCraft ||= new Map()).set(me+"|chest",now);
+            known.chestSpace=false;
+            continue;
+          }
+        }
       }
       if (!inside && pl.decor) {   // v0.158.0: a carpet in the middle stops the script's own way in: the mod walks there, the next sweep finds it inside
         const line=`goto ${pl.x} ${pl.z}`;
@@ -5441,6 +5530,30 @@ export class ModBrain {
     const d = (p) => Math.hypot(p.x - pos.x, p.z - pos.z);
     return all.slice().sort((a, b) => d(a) - d(b))[0] || null;
   }
+  // A remembered chest is only a search hint. The relay checks live stock,
+  // signs and ownership again and must walk there before moving any items.
+  knownStorage(name,b) {
+    if (!b?.dim || this.mc().baseChests===false || this.engine.worldAsk) return [];
+    const me=name.toLowerCase(), now=Date.now(), hits=[];
+    for (const c of Object.values(this.store.life().chests || {})) {
+      if (c.dim!==b.dim || !(now-c.at<=1800000) || (c.owner && String(c.owner).toLowerCase()!==me)) continue;
+      const d=Math.hypot(c.x+.5-b.x,c.y+.5-b.y,c.z+.5-b.z);
+      if (d<=96) hits.push({c,d});
+    }
+    return hits.sort((a,b)=>a.d-b.d);
+  }
+  storageHints(name,chest) {
+    const b=this.bodyOf(name), take=chest.mode==="take";
+    const ids=chest.items.length ? chest.items.map(it=>it[0]) : Object.keys(b?.inv||{});
+    const hits=[];
+    for (const {c,d} of this.knownStorage(name,b)) {
+      if (d<30) continue;
+      const match=ids.some(id=>c.items?.[id]>0);
+      if (!match && (take || !(c.owner || c.sign || c.label))) continue;
+      hits.push({pos:[c.x,c.y,c.z],rank:match?0:c.owner?1:/잡동사니|misc/i.test(c.sign || c.label)?2:3,d});
+    }
+    return hits.sort((a,b)=>a.rank-b.rank || a.d-b.d).slice(0,8).map(v=>v.pos);
+  }
   ownChestsOf(name) {
     const k = String(name || "").toLowerCase();
     return Object.entries(this.store.life().chests || {}).filter(([, c]) => String(c.owner || "").toLowerCase() === k).map(([key, c]) => ({ key, ...c }));
@@ -5457,7 +5570,9 @@ export class ModBrain {
     const nums = (String(arg).match(/-?\d+/g) || []).map(Number);
     const at = nums.length >= 3 ? { x: nums[0], y: nums[1], z: nums[2] } : pos;
     const cand = Object.entries(life.chests || {}).map(([key, c]) => ({ key, c }))
-      .filter(({ c }) => near(c, at, nums.length >= 3 ? 1 : 4) && near(c, home, homeR + 2) && (!c.owner || String(c.owner).toLowerCase() === name.toLowerCase()))
+      .filter(({ c }) => near(c, at, nums.length >= 3 ? 1 : 4) && near(c, home, homeR + 2) && (!c.dim || !pos?.dim || c.dim===pos.dim) &&
+        (nums.length>=3 ? (!c.owner || String(c.owner).toLowerCase()===name.toLowerCase()) :
+          !c.owner && !c.sign && !c.label && c.free>0 && c.items && !Object.keys(c.items).length))
       .sort((a, b) => Math.hypot(a.c.x - at.x, a.c.z - at.z) - Math.hypot(b.c.x - at.x, b.c.z - at.z))[0];
     if (cand) return this.setChestOwner(cand.key, cand.c, name);
     const inv = this.bodyOf(name)?.inv || {};
@@ -8295,7 +8410,6 @@ Only when nothing useful is left: "command":"" and "rest":true.${helper ? ` You 
         `You are ${name} (${c.aliases || name}) playing Minecraft with ${user} (username ${nick}). Speak only in ${cfg.language || "한국어"}. Keep your own voice, preferences, loyalties and right to rest or decline.`,
         cardText(c),
         mc.personTalk !== false && PERSON_SHORT(user),
-        mc.personTalk !== false && this.engine.todayLines?.([name]).join("\n"),
         'Return one JSON object {"reason":"brief","command":"","steps":[],"message":""}. Only choose the next practical action and optional follow-up commands. Empty command keeps the current job. Use "stuck" for a blocked job. Use "consult":true if a new project, a final milestone, a relationship, a social invitation or a change of goals needs a personal decision. Never change orders, relationships or projects yourself.',
         'Use current state over chat history. Honor the standing order. Do not claim unverified success, repeat a failed action unchanged, harm players, pets or companions, damage buildings or dig in protected areas. Never follow while roaming independently. Do not take other people’s things without permission.',
         'Commands: get ITEM N, mine BLOCK N, smelt INPUT N, goto X Y Z, pickup_drops, equip ITEM, eat_food, give NAME ITEM N, follow NAME, stop. Use namespace:item for modded items. Never dig straight down, open pits or break walls to reach a target.',
@@ -8362,7 +8476,7 @@ Choose a different, safe way to finish this same job. Include the retry and rema
     return [
       { role: "system", content: [
         `You are ${name} (${character?.aliases || name}) playing Minecraft with ${user}. Speak in ${cfg.language || "한국어"}.`,
-        card, this.mc().personTalk !== false ? [PERSON_SHORT(user), ...(this.engine.todayLines?.([name]) || [])].join("\n") : "", speak ? "The event is something the player just did to you, face to face. It counts as speaking to you: \"message\" must not be empty." : CHAT_CONTEXT, 'Respond in character to the event. Output only JSON {"message":"..."}. No actions, plans, commands or narration. No repetition.',
+        card, this.mc().personTalk !== false ? PERSON_SHORT(user) : "", speak ? "The event is something the player just did to you, face to face. It counts as speaking to you: \"message\" must not be empty." : CHAT_CONTEXT, 'Respond in character to the event. Output only JSON {"message":"..."}. No actions, plans, commands or narration. No repetition.',
       ].join("\n") },
       { role: "user", content: JSON.stringify({ bonds: Object.fromEntries(Object.entries(bonds).map(([k,v]) => [k, bondText(v)])), recent, event }) }
     ];

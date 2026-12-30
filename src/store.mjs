@@ -34,7 +34,7 @@ export const DEFAULT_CONFIG = {
   tts: { enabled: false, providers: [], defaultProvider: "", volume: 100, output: "browser" },   // v0.47.0: volume 0-100, output "browser" | "pc"
   game: {
     mode: "minecraft",
-    // v0.95.0: canWork = does what it is asked; homeWork = finds work at home by itself; todayLife / personTalk as in Minecraft; ownEyes = looks through a screenshot of the game when asked
+    // v0.95.0: canWork = does what it is asked; homeWork = finds work at home by itself; todayLife = daily circumstances, personTalk = conversational style; ownEyes = looks through a screenshot of the game when asked
     zomboid: { autoSession: true, story: true, reactToEvents: true, canWork: true, homeWork: true, helpSelf: true, talkMinutes: 2, todayLife: true, personTalk: true, ownEyes: true },
     // v0.97.0: The Sims 3
     sims: { autoSession: true, reactToEvents: true, canWork: true, ownLife: true, doubleSelect4: true, lifeWide: true, lifeOut: true, lifeRomance: true, lifeTrouble: false, lifeMoney: false, lifeBaby: "no", lifeVows: "no", lifeWork: "no", lifeJob: true, lifeStory: true, lifeMove: "no", lifeSell: "no", lifeMinutes: 4, talkMinutes: 3, talkPicked: false, todayLife: true, showLines: true, simTalkMinutes: 4, simMoodLang: "", simTalkLang: "", simMoodlets: true, simFeelings: false, keepFeelings: false, scrapbook: true },
@@ -50,7 +50,6 @@ export const DEFAULT_CONFIG = {
       modMemoryStrip: false,     // v0.60.0: the hub keeps the body mod's own memory out of the requests (summaries, memory, mood) and answers its summary calls itself
       modMemoryDefaulted: [],    // v0.60.0: games where the mod's own memory / mood were switched off once
       modMemoryDefault: true,
-      todayLife: true,          // v0.94.0: what everybody's day was like, energy, what they feel like doing (today.mjs)
       staggerJoin: true,        // v0.94.0: after a real break the companions log on one by one (arrivals.mjs)
       personTalk: true,          // v0.90.0: the companions talk like people at a keyboard (person.mjs)
       modMaxAutoSteps: 6,

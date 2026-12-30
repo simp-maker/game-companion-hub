@@ -41,7 +41,6 @@ export class Arrivals {
     this.wait = new Map(order.filter((c) => c !== first && !this.e.modBrain?.isDismissed?.(c.name)).map((c) => [lower(c.name), { c, due: 0, sent: 0, tries: 0 }]));
     this.e.log("hub", `join: ${first.name} is on first, then ${[...this.wait.values()].map((w) => w.c.name).join(", ") || "nobody"} one by one`);
     this.cfg();
-    this.e.makeToday?.();   // ready by the time the first one says hello
     return [first];
   }
   cfg() { try { this.e.writeCfg(); } catch {} }

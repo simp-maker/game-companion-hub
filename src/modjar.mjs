@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fixWater } from "../patches/playerengine-1.4.0-water/build.mjs";
+import { fixSnow } from "../patches/playerengine-1.4.0-snow/build.mjs";
+const kitBuilders = new Map([["playerengine-1.4.0-water", fixWater], ["playerengine-1.4.0-snow", fixSnow]]);
 import zlib from "node:zlib";
 import crypto from "node:crypto";
 
@@ -199,7 +201,9 @@ export function applyKit(kit, instanceDir, { revert = false, force = false } = {
     const e = entries.find((x) => x.name === k.name);
     if (!revert) {   // made here from the user's own jar; the original stays beside it, for taking the fix out again
       const orig = entryData(e);
-      for (const [side, data] of [["orig", orig], ["patched", fixWater(orig)]]) { const f = kitFile(kit, side, k.name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, data); }
+      const build = kitBuilders.get(kit.id);
+      if (!build) throw new Error("지원하지 않는 패치예요.");
+      for (const [side, data] of [["orig", orig], ["patched", build(orig)]]) { const f = kitFile(kit, side, k.name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, data); }
     }
     const data = revert ? originalClass(kit, st.jar, k) : fs.readFileSync(kitFile(kit, "patched", k.name));
     if (sha(data) !== (revert ? k.orig : k.patched)) throw new Error(`수정 파일이 깨졌어요: ${k.name}`);

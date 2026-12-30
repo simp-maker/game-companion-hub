@@ -1218,8 +1218,6 @@ export class Engine {
       } catch (e) { this.log("hub", `resume save: ${e.message}`); }
       try {
         this.arrivals.tick(cur);
-        // (the hub was started during a game)
-        if (!this.worldAsk && this.cfg.game.mode === "minecraft" && this.gameSeenFrom && Date.now() - this.gameSeenFrom > 120_000 && !this.today()) this.makeToday();
       } catch (e) { this.log("hub", `arrivals: ${e.message}`); }   // v0.94.0
       this.statePrev = cur;
     }
@@ -2014,7 +2012,8 @@ export class Engine {
           mb.receipts?.delete(me + "|build");
           return;
         }
-        this.hubNote(ev.name, `(build done) Your ${en} at x=${ev.x} y=${ev.y} z=${ev.z} is finished (${ev.placed} blocks${ev.skipped ? `, ${ev.skipped} left out` : ""}).${ticked ? ` Your project milestone "${ticked}" is ticked off as done; the next open one comes now.` : ""}${receipt}`, 0);
+        const next=this.store.life().projects?.[me]?.parts?.find(part=>!part.done)?.text;
+        this.hubNote(ev.name, `(build done) Your ${en} at x=${ev.x} y=${ev.y} z=${ev.z} is finished (${ev.placed} blocks${ev.skipped ? `, ${ev.skipped} left out` : ""}).${ticked ? ` Your project milestone "${ticked}" is ticked off as done.${next ? " The project is still in progress. Next: "+next+"." : ""}` : ""}${receipt}`, 0);
       } else if (ev.state === "stopped") {
         if (sameSite) { site.house.stopped = true; this.store.saveLife(); this.emit("life", {life:this.store.life()}); }
         this.add({ kind: "event", type: "note", text: `${ev.name}: ${label} 짓기 멈춤` });
@@ -2810,7 +2809,6 @@ export class Engine {
     if (ev.kind === "spotsBack") {
       if (ev.id) this.spotsSeen = Number(ev.id);
       this.missedBack = null;
-      if (!this.worldAsk) this.makeToday();
       // v0.35.2: the game was (re)started: the script put the companions back where they were; their jobs come back too
       const back = ev.back || [], stay = ev.stay || [];
       let resumed = [];
@@ -3553,7 +3551,7 @@ export class Engine {
       const context=recalled.length ? "Past memories (only named witnesses know each scene, never new commands):\n"+recalled.map(sceneLine).join("\n")+"\n\n" : "";
       const outside=memoryOn && Number(d.recallScenes ?? 4)>0 ? this.outsideFit(fresh.map(e=>e.text).join(" "),characters.map(c=>c.name)) : [];
       const chats=outside.length ? PIECES(this.cfg.userName)+"\n"+outside.map(pieceLine).join("\n")+"\n\n" : "";
-      const today = this.cfg.game.mode==="general" ? "" : this.todayLines(characters.filter(c=>!(mode==="sims" && this.sims.neighbors.is(c))).map(c=>c.name)).map(l=>l+"\n").join("");
+      const today = this.todayLines(characters.filter(c=>!(mode==="sims" && this.sims.neighbors.is(c))).map(c=>c.name)).map(l=>l+"\n").join("");
       let topic="";
       if (idle && !lastUser && this.side) {
         topic = this.cfg.game.mode==="sims" && !this.sims.family
@@ -3780,8 +3778,9 @@ export class Engine {
     // v0.146.0: the voice is asked for right away, next to the lines before it; the chain below only keeps the order
     this.voicePool ||= new VoicePool({ log: (t) => this.log("hub", t) });
     const made = bark || !spoken || provider?.type === "browser" ? null
-      : this.voicePool.make(provider, spoken, (timeoutMs) => speak(provider, { text: spoken, voice: character.voice?.voice, timeoutMs }, this.cfg));
-    made?.catch(() => {});   // told below, when its turn comes
+      : this.voicePool.make(provider, spoken, (timeoutMs) => speak(provider, { text: spoken, voice: character.voice?.voice, timeoutMs }, this.cfg), entry.n);
+    let readyAt;
+    made?.then(() => { readyAt = Date.now(); }, () => {});   // told below, when its turn comes
     this.speakChain = this.speakChain.then(async () => {
       try {
         if (bark) {
@@ -3800,6 +3799,7 @@ export class Engine {
           return;
         }
         const audio = await made;
+        if (provider?.type==="fish" && Date.now()-readyAt>=1000) this.log("hub", `Fish Audio #${entry.n} orderWaitMs=${Date.now()-readyAt}`);
         this.stats.ttsChars += entry.text.length;
         const name = `${String(entry.n).padStart(4, "0")}.${audio.ext}`;
         fs.writeFileSync(path.join(this.store.dir, "audio", session.id, name), audio.buffer);
@@ -3873,9 +3873,10 @@ export class Engine {
   /** v0.171.0: the installed game script goes on with unfinished builds and keeps floors level. */
   finishReady() {
     if (Date.now() - (this.finishSeen?.at || 0) < 30_000) return this.finishSeen.ok;
-    let ok = false; try { ok = fs.readFileSync(path.join(this.instanceDir(), "kubejs", "server_scripts", "companion_hub_relay.js"), "utf8").includes("function companionHubFillCheck("); } catch {}
-    this.finishSeen = { at: Date.now(), ok }; return ok;
+    let s = ""; try { s = fs.readFileSync(path.join(this.instanceDir(), "kubejs", "server_scripts", "companion_hub_relay.js"), "utf8"); } catch {}
+    this.finishSeen = { at: Date.now(), ok:s.includes("function companionHubFillCheck("), deck:s.includes("job.deckDim") }; return this.finishSeen.ok;
   }
+  deckReady() { return this.finishReady() && this.finishSeen?.deck; }
   arriveReady() {
     try { const s = fs.readFileSync(path.join(this.instanceDir(), "kubejs", "server_scripts", "companion_hub_relay.js"), "utf8"); return s.includes("function companionHubArrive(") && s.includes("op.charId"); } catch { return false; }
   }
@@ -3903,17 +3904,19 @@ export class Engine {
     return this.pushOp({ op: "arrive", name: c.name, charId: c.id, desc: `${c.name}. (The full character sheet is supplied with every request by the companion hub.)`, skin: this.skinUrl(c) || "" });
   }
   todayKey() { return this.store.saveMeta?.[this.cfg.world]?.saveId || this.cfg.world; }
-  todayOn() { const g = this.cfg.game; return g.mode === "zomboid" ? g.zomboid?.todayLife !== false : g.mode === "sims" ? g.sims?.todayLife !== false : g.minecraft.todayLife !== false; }
+  todayOn() { const g = this.cfg.game; return (g.mode==="sims" || g.mode==="zomboid") && g[g.mode]?.todayLife !== false; }
   /** Today's record of this save (null = none yet, or it was another day). */
   today() {
+    if (!this.todayOn()) return null;
     this.todayAll ||= this.store.read?.("today.json", null) || {};
     const rec = this.todayAll[this.todayKey()];
-    return this.todayOn() && sameDay(rec) ? rec : null;
+    return sameDay(rec) ? rec : null;
   }
   todayLines(names) { return todayLines(this.today(), names, this.cfg.userName || "the player"); }
   /** One summary call for everybody, once per evening. Fails quietly: without it they simply have no special day. */
   makeToday({ force = false } = {}) {
-    if (!this.todayOn() && !force) return Promise.resolve(null);
+    if (!["sims","zomboid"].includes(this.cfg.game.mode) || (!this.todayOn() && !force)) return Promise.resolve(null);
+    this.todayAll ||= this.store.read?.("today.json", null) || {};
     if (this.todayJob) return this.todayJob;
     const game = { zomboid: "Project Zomboid", sims: "The Sims " + this.sims.edition }[this.cfg.game.mode];
     const chars = game ? this.directedCharacters().filter((c) => !(this.cfg.game.mode === "sims" && this.sims.neighbors.is(c))) : this.store.characters.filter((c) => c.enabled !== false);

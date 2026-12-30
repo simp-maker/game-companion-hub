@@ -60,19 +60,27 @@ export function basicAuth(user, pass) {
 }
 
 async function post(url, headers, body, what, timeoutMs) {
-  let res, buf;
+  const start = Date.now(), timing = {};
+  let res, buf, received;
   try {
     res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+    received = Date.now();
+    timing.headersMs = received - start;
     buf = Buffer.from(await res.arrayBuffer());   // the sound itself can get stuck too
-  } catch (e) { throw noAnswer(e, what); }
+  } catch (e) {
+    const err = noAnswer(e, what);
+    err.timedOut = e.name === "AbortError" || e.name === "TimeoutError";
+    err.voiceTiming = timing;
+    throw err;
+  } finally { if (received != null) timing.bodyMs = Date.now() - received; }
   const type = res.headers.get("content-type") || "";
   if (!res.ok || /json|text\/html/.test(type)) {
     let msg = buf.toString("utf8").slice(0, 300);
     try { const j = JSON.parse(buf.toString("utf8")); msg = j.error?.message || j.detail?.message || j.message || j.error || msg; } catch {}
-    throw again(`${what} 오류 ${res.status}: ${typeof msg === "string" ? msg : JSON.stringify(msg)}`, res);
+    throw Object.assign(again(`${what} 오류 ${res.status}: ${typeof msg === "string" ? msg : JSON.stringify(msg)}`, res), {voiceTiming: timing});
   }
-  if (buf.length < 64) throw again(`${what}: 음성이 비어 있어요.`);
-  return { buffer: buf, ...audioKind(buf, type) };
+  if (buf.length < 64) throw Object.assign(again(`${what}: 음성이 비어 있어요.`), {voiceTiming: timing});
+  return { buffer: buf, ...audioKind(buf, type), ...(what==="Fish Audio" ? {voiceTiming:timing} : {}) };
 }
 
 /** req: { text, voice, timeoutMs? } -> { buffer, ext, mime } */
