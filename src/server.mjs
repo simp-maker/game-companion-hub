@@ -270,7 +270,14 @@ export function createHub(store) {
       return;
     }
     // v0.35.2: the menu badge polls this (is the game script installed / current / running in the game?)
-    if (m === "GET" && p === "/api/bridge-status") return json(res, 200, { chat: chatStatus(engine.instanceDir()) });
+    if (m === "GET" && p === "/api/bridge-status") {
+      const chat = chatStatus(engine.instanceDir());
+      const others = games().filter(g => !chat.instance || path.resolve(g.dir) !== path.resolve(chat.instance))
+        .map(g => ({name:g.name, script:chatStatus(g.dir)}))
+        .filter(g => g.script.hasKubeJS && g.script.installed && !g.script.current)
+        .map(g => g.name);
+      return json(res, 200, { chat, others });
+    }
     if (m === "PUT" && p === "/api/config") {
       clearAuthRests();   // v0.47.1: a key may have been fixed
       const body = await readBody(req);
@@ -650,8 +657,9 @@ export function createHub(store) {
       return json(res,200,saved);
     }
     if (m === "POST" && p === "/api/bridge/chat") {
-      const { install } = await readBody(req);
+      const { install, instance } = await readBody(req);
       const dir = engine.instanceDir();
+      if (instance && instance !== dir) throw new HttpError(409, "읽을 게임이 바뀌었어요. 상태를 새로 확인해 주세요.");
       if (install) { installChat(dir); engine.writeCfg(); } else removeChat(dir);
       return json(res, 200, state());
     }
@@ -760,6 +768,13 @@ export function createHub(store) {
     }
 
     // ----- session -----
+    if (m === "POST" && p === "/api/work-hold") {
+      const body = await readBody(req);
+      if (stale(body) || store.config.game.mode!=="minecraft" || body.sessionId!==(engine.session?.id || null)) return conflict(res);
+      if (typeof body.pause!=="boolean") throw new HttpError(400,"작업 정지 여부를 확인해 주세요.");
+      engine.setWorkHold(body.pause,String(body.name || "").trim());
+      return json(res,200,engine.status());
+    }
     if (m === "POST" && p === "/api/session/start") { engine.autoBlocked = false; engine.start(); engine.writeCfg(); return json(res, 200, state()); }
     if (m === "POST" && p === "/api/session/stop") { const id = engine.stop(); if (!engine.side) engine.autoBlocked = true; return json(res, 200, { ...state(), stopped: id }); }
     if (m === "POST" && p === "/api/free-time") { if (!engine.session) engine.start(); return json(res, 200, { ok: await engine.freeTimeCheck(true) }); }

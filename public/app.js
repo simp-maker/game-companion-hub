@@ -403,7 +403,7 @@ function statusHtml() {
 }
 /** Redraws the live parts of the play screen, and only what changed (a click on an unchanged button is never lost). */
 function drawPlayLive() {
-  for (const [id, html] of [["playState", playStateHtml()], ["convoLine", window.convoPanel?.line() || ""], ["convoMenu", window.convoPanel?.menu() || ""], ["worldAsk", worldAskHtml()], ["mates", matesHtml()], ["quick", quickHtml()], ["opens", opensHtml()], ["statusRow", statusHtml()], ["sayAs", simsPanel.sayAs()], ["castBtn", castHtml()]]) {
+  for (const [id, html] of [["playState", playStateHtml()], ["convoLine", window.convoPanel?.line() || ""], ["convoMenu", window.convoPanel?.menu() || ""], ["workMenu", workMenuHtml()], ["worldAsk", worldAskHtml()], ["workGuard", workGuardHtml()], ["mates", matesHtml()], ["quick", quickHtml()], ["opens", opensHtml()], ["statusRow", statusHtml()], ["sayAs", simsPanel.sayAs()], ["castBtn", castHtml()]]) {
     const el = document.getElementById(id);
     if (el && el._html !== html) { el._html = html; el.innerHTML = html; if (id === "quick") updateZomboid(); }
   }
@@ -628,6 +628,23 @@ function castHtml() {
   return `${ic('<rect x="3" y="4.5" width="18" height="12.5" rx="3"/><path d="M10.2 8v5.4l4.6-2.7z" fill="currentColor" stroke="none"/><path d="M8.5 20.5h7"/>')}${w.live ? "<span>공유 중</span>" : w.on ? "<span>공유 준비</span>" : film ? "<span>같이 보는 중</span>" : ""}`;
 }
 let playMenu = "";   // the menu that is open stays open when the page is drawn again
+function workMenuHtml() {
+  if (!S.status.workGuard || !S.config.game.minecraft.modBridge) return "";
+  return '<button type="button" data-act="workPause">동료 작업 모두 긴급정지</button>';
+}
+function workGuardHtml() {
+  const g = S.status.workGuard;
+  if (!g) return "";
+  const quiet = g.quiet ? '<div class="strip need"><span class="grow">게임 상태가 30초 넘게 오지 않아 새 작업을 보류했어요.<small>일시정지나 로딩 중이면 기다려 주세요. 게임이 응답하면 자동으로 다시 확인해요.</small></span><button type="button" class="btn small" data-act="workPause">모두 긴급정지</button></div>' : "";
+  return quiet + g.held.map(h => `<div class="strip need"><span class="grow"><b>${esc(h.name)}</b> · ${esc(h.why)}<small>${h.manual ? "직접 재개할 때까지 정지" : new Date(h.until).toLocaleTimeString("ko-KR",{hour:"2-digit",minute:"2-digit"})+"까지 정지"} · 중단한 일은 다시 부탁해 주세요.</small></span><button type="button" class="btn small" data-act="workResume" data-name="${esc(h.name)}">재개</button></div>`).join("");
+}
+async function workControl(pause, name = "") {
+  try {
+    const status = await api("POST", "/api/work-hold", {pause,name,world:S.config.world,sessionId:S.status.sessionId});
+    if (status.n >= S.status.n) S.status = status;
+    drawPlayLive();
+  } catch (e) { toast(e.message,"error"); }
+}
 function renderPlay() {
   const cur = S.current, mode = S.config.game.mode, hidden = topHidden(), vol = Number(S.config.tts.volume ?? 100), talk = feedFilter() === "talk";
   const say = $("#sayText")?.value || "";   // what is being typed survives a redraw (the session starting, a save switch …)
@@ -641,13 +658,14 @@ function renderPlay() {
         ${menu("cast", "스트리밍", '<span id="castBtn" class="cast"></span>', `<section id="watchPanel" aria-label="화면 계속 공유하기"></section>${mode === "general" ? '<section id="filmPanel" aria-label="영화 · 드라마 같이 보기"></section>' : ""}`)}
         ${menu("sound", `소리 ${soundOn ? "켜짐" : "꺼짐"}`, ic(SVG_SOUND + (soundOn ? '<path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/>' : '<path d="M16 9.5l5 5M21 9.5l-5 5"/>')), `<div class="pm-row"><span class="l-t"><b>친구들 목소리</b><small>${S.config.tts.output === "pc" ? "PC 스피커로 나와요" : "이 브라우저에서 나와요"}</small></span><button type="button" class="btn small ${soundOn ? "on" : ""}" id="sound" aria-pressed="${soundOn}">${soundOn ? "켜짐" : "꺼짐"}</button></div>
           <div class="pm-row vol"><input type="range" id="volume" min="0" max="100" step="5" value="${vol}" aria-label="목소리 크기" title="목소리 크기 (모든 캐릭터)"><output id="volumeOut">${vol}%</output></div>`)}
-        ${menu("more", "더 보기", ic(IC_MORE), `<button type="button" data-act="feedFilter" data-k="${talk ? "all" : "talk"}" aria-pressed="${talk}" title="활동 알림과 메모를 숨겨요 (사망 · 달성은 보여요)">${talk ? "활동 알림도 보기" : "대화만 보기"}</button><button type="button" data-act="trAuto" aria-pressed="${trAuto()}" title="친구들 말을 한국어로. 번역할 모델은 AI 모델에서 골라요">${trAuto() ? "자동 번역 끄기" : "자동 번역 켜기"}</button><div id="convoMenu"></div><button type="button" data-act="goTab" data-tab="often">게임 설정 열기</button>`)}
+        ${menu("more", "더 보기", ic(IC_MORE), `<button type="button" data-act="feedFilter" data-k="${talk ? "all" : "talk"}" aria-pressed="${talk}" title="활동 알림과 메모를 숨겨요 (사망 · 달성은 보여요)">${talk ? "활동 알림도 보기" : "대화만 보기"}</button><button type="button" data-act="trAuto" aria-pressed="${trAuto()}" title="친구들 말을 한국어로. 번역할 모델은 AI 모델에서 골라요">${trAuto() ? "자동 번역 끄기" : "자동 번역 켜기"}</button><div id="workMenu"></div><div id="convoMenu"></div><button type="button" data-act="goTab" data-tab="often">게임 설정 열기</button>`)}
         <button type="button" class="icon-btn ${hidden ? "" : "on"}" data-act="topToggle" aria-pressed="${!hidden}" title="${hidden ? "친구들 · 목표 보기" : "옆 패널 접기"}" aria-label="옆 패널">${ic('<rect x="3.5" y="5" width="17" height="14" rx="3"/><path d="M14.5 5v14"/>')}</button>
         <button type="button" class="btn ${S.status.active ? "" : "primary"}" id="toggle">${S.status.active ? "세션 종료" : "세션 시작"}</button>
       </div>
     </header>
     <div id="convoLine"></div>
-    ${stripHtml()}
+    <div id="workGuard" aria-live="polite"></div>
+    ${mode === "minecraft" ? `<div id="scriptAlert" style="display:contents">${stripHtml()}</div>` : stripHtml()}
     <div id="worldAsk"></div>
     ${playReady() ? "" : `<div class="notice warn row nowrap"><span class="grow">처음이라면: 대화 모델 하나와 캐릭터 하나만 있으면 시작할 수 있어요.</span><button class="btn small primary" data-act="wizOpen">시작 안내</button></div>`}
     <div class="feed${talk ? " talk-only" : ""}" id="feed" aria-live="polite">${cur?.entries?.length ? feedHtml(cur.entries, cur.id) : emptyFeedHtml()}</div>
@@ -1705,10 +1723,10 @@ function bridgeCards() {
   const mcfg = "config.game.minecraft";
   const chatState = !c.instance ? `<span class="tag">게임 폴더를 못 찾음</span>` : !c.hasKubeJS ? `<span class="tag">이 게임에는 KubeJS 없음</span>` : !c.installed ? `<span class="tag">설치 안 됨</span>` : !c.current ? `<span class="tag warn">업데이트 필요</span>` : c.running && c.stamp && c.running !== c.stamp ? `<span class="tag warn" title="게임이 아직 예전 스크립트로 돌고 있어요">설치됨 · 게임 재시작 필요</span>` : `<span class="tag ok">설치됨</span>`;
   const last = st.lastAt ? `마지막 요청 ${new Date(st.lastAt).toLocaleTimeString("ko-KR")} · ${esc(st.last)}` : "아직 모드에서 온 요청 없음";
-  return sec("게임 연결 스크립트", "KubeJS에 스크립트 네 개를 넣어요. 채팅을 주고받고 위치, 체력, 소지품 등 게임 상황을 허브에 전해요. 동료가 블록을 캐거나 놓고 물건을 옮길 수 있으니 중요한 월드는 먼저 백업해 주세요. 설치·업데이트·제거한 뒤에는 게임을 다시 켜야 적용돼요.", `
-      <div class="row">${chatState}<span class="count grow">${esc(c.instance || "")}</span>
-        ${c.installed && c.current ? "" : `<button class="btn small primary" data-act="chatBridge" data-install="1" ${c.hasKubeJS ? "" : "disabled"}>${c.installed ? "업데이트" : "설치"}</button>`}
-        ${c.installed ? `<button class="btn small danger" data-act="chatBridge" data-install="">제거</button>` : ""}</div>`) +
+  return sec("게임 연결 스크립트", "현재 팩의 KubeJS 파일 4개를 관리해요. 채팅 표시와 정리, 동료 조작, 게임 상태 전달, 방어구 내구도를 담당해요. 아래 ‘게임팩 · 모드’에 표시되는 스크립트도 포함돼요. 동료 모드 자체와 선택 패치는 별도예요. 동료가 블록을 캐거나 놓을 수 있으니 중요한 월드는 먼저 백업해 주세요. 게임을 끄고 변경한 뒤 다시 켜 주세요.", `
+      <div class="row" id="connectionScripts">${chatState}<span class="count grow">${esc(c.instance || "")}</span>
+        ${c.installed && c.current ? "" : `<button class="btn small primary" data-act="chatBridge" data-instance="${esc(c.instance)}" data-install="1" ${c.hasKubeJS ? "" : "disabled"}>${c.installed ? "업데이트" : "설치"}</button>`}
+        ${c.installed ? `<button class="btn small danger" data-act="chatBridge" data-instance="${esc(c.instance)}" data-install="">제거</button>` : ""}</div>`) +
     sec(`캐릭터 몸 붙이기 <span class="tag">실험</span>`, "PlayerEngine + Player2NPC 모드(1.4.0)가 AI 요청을 허브로 보내게 해요. 켜면 '게임 안에 몸으로 등장'을 체크한 캐릭터는 모드가 움직이고 말하며, 목소리는 허브에서 나와요. 게임 안에서 H 키(조작 설정의 Player2NPC → Open character screen)를 누르면 캐릭터를 소환하는 화면이 열려요.", `
       <div class="toggles">
         <label class="switch"><input type="checkbox" data-bind="${mcfg}.modBridge" data-rerender="1" ${S.config.game.minecraft.modBridge ? "checked" : ""}><span></span> 모드를 허브에 연결</label>
@@ -2442,7 +2460,7 @@ function renderGame(root=main) {
       ${extraDirsHtml()}
       <p class="hint" style="margin:8px 0 0">다른 런처 안내 · 맞는 버전은 <a href="#" data-act="goTab" data-tab="setup">설치 · 연결 점검</a>에서 볼 수 있어요.</p>
 `) : "") +
-    (isMc ? bridgeCards() + (root===main ? instancesCard() : "") + (root!==main && !lists.modSettings ? "" : modSettingsCard()) : "");
+    (isMc ? bridgeCards() + (root!==main && !lists.modSettings ? "" : modSettingsCard()) + (root===main ? instancesCard() : "") : "");
   for (const summary of root.querySelectorAll(".settings-extra > summary")) {
     if (expanded.has(summary.textContent)) summary.parentElement.open = true;
   }
@@ -2494,10 +2512,10 @@ function instancesCard() {
   // v0.57.0: one inset list per game - the name with its state, then one row per thing to do (buttons on the right)
   const insts = [...v.instances].sort((x, y) => (y.current ? 1 : 0) - (x.current ? 1 : 0) || natCmp(x.name, y.name));
   const rows = insts.map((i) => {
-    const m = i.mods, sc = i.script;
+    const m = i.mods, sc = i.current ? S.bridge.chat : i.script;
     const off = i.running ? 'disabled title="게임을 끈 다음 눌러 주세요"' : "";
     const bodyWord = m.bodyMod ? `동료 모드 ${m.p2n === m.pe ? m.p2n : `${m.p2n} / ${m.pe}`}` : m.p2n || m.pe ? "동료 모드 일부만 있음" : "동료 모드 없음";
-    const scriptWord = !sc.hasKubeJS ? "KubeJS 없음" : !sc.installed ? "스크립트 없음" : !sc.current ? "스크립트 업데이트 필요" : "스크립트 최신";
+    const scriptWord = !sc.hasKubeJS ? "KubeJS 없음" : !sc.installed ? "게임 연결 스크립트 없음" : !sc.current ? "게임 연결 스크립트 업데이트 필요" : sc.running && sc.running !== sc.stamp ? "스크립트 최신 · 게임 재시작 필요" : "게임 연결 스크립트 최신";
     const level = !m.bodyMod && !sc.installed ? "off" : (sc.hasKubeJS && !(sc.installed && sc.current)) || (m.bodyMod && !m.architectury) || (i.servercore?.found && !i.servercore.ok) ? "warn" : "ok";
     const kits = v.kits.filter((k) => (i.kits[k.id] || "none") !== "none").map((k) => {
       const st = i.kits[k.id] || "none", [cls, word] = KIT[st] || KIT.none;
@@ -2512,7 +2530,7 @@ function instancesCard() {
       <div class="lrow"><span class="l-t"><b>설치 점검 및 복원</b><small>새로 설치하거나 업데이트한 뒤 설정 비교</small></span>
         <button class="btn small primary" data-act="packInspect" data-inst="${esc(i.name)}">점검 및 복원</button></div>
       <div class="lrow">${stateIc(level)}<span class="l-t"><b>${esc(bodyWord)}</b><small>${esc([scriptWord, m.bodyMod && !m.architectury ? "Architectury 없음" : ""].filter(Boolean).join(" · "))}</small></span>
-        ${sc.hasKubeJS && !(sc.installed && sc.current) ? `<button class="btn small primary" data-act="instScript" data-inst="${esc(i.name)}">스크립트 ${sc.installed ? "업데이트" : "넣기"}</button>` : ""}</div>
+        ${sc.hasKubeJS && !(sc.installed && sc.current) ? i.current ? `<button class="btn small" data-act="showScripts">게임 연결 스크립트로 이동</button>` : `<button class="btn small primary" data-act="instScript" data-inst="${esc(i.name)}">스크립트 ${sc.installed ? "업데이트" : "넣기"}</button>` : ""}</div>
       ${(v.profiles || []).length ? `<label class="lrow flat"><span class="l-t"><b>팩 맞춤 규칙</b><small>${i.profile ? `감지: ${esc(prof(i.profile))}` : "감지된 팩 없음"}</small></span>
         <select data-packrules="${esc(i.name)}" aria-label="팩 맞춤 규칙">${[["auto", `자동${i.profile ? ` (${prof(i.profile)})` : " (없음)"}`], ...v.profiles.map((p) => [p.id, p.name]), ["off", "끔"]].map(([k, t]) => `<option value="${esc(k)}" ${i.rules === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>` : ""}
       ${i.servercore?.found && !i.servercore.ok ? `<div class="lrow flat"><span class="l-t"><b>ServerCore 거리 제한</b><small>16칸 넘게 떨어진 동료가 1초에 한 번만 움직여요 (멀어지면 엄청 느려짐)</small></span><button class="btn small primary" data-act="instServercore" data-inst="${esc(i.name)}">고치기</button></div>` : i.servercore?.found ? `<div class="lrow flat"><span class="l-t"><b>ServerCore 거리 제한</b><small>동료는 빠져 있어요 ✓</small></span></div>` : ""}
@@ -2847,6 +2865,8 @@ const actions = {
       lists.instances=await api("GET","/api/instances");
       lists.modSettings=await api("GET","/api/mod-settings");
       S.bridge=(await api("GET","/api/state")).bridge;
+      await refreshScripts(true);
+      render();
       showPackReview(await packRequest(v.name,"inspect",{source:v.source}),result.count+"개 적용 완료. 게임을 다시 켜면 반영돼요."+(result.backup?" 백업 위치 "+result.backup:""));
     } finally { updatePackCount(); }
   },
@@ -2859,11 +2879,16 @@ const actions = {
   async instServercore(el) {
     try { lists.instances = await api("POST", "/api/instances/servercore", { instance: el.dataset.inst }); render(); toast("고쳤어요. 게임을 다시 켜면(또는 /servercore reload) 적용돼요.", "ok"); } catch (e) { toast(e.message, "error"); }
   },
+  showScripts() {
+    const row = $("#connectionScripts");
+    row?.scrollIntoView({block:"center"});
+    row?.querySelector('[data-install="1"]')?.focus({preventScroll:true});
+  },
   async instScript(el) {
-    try { lists.instances = await api("POST", "/api/instances/script", { instance: el.dataset.inst }); render(); toast("게임 연결 스크립트를 넣었어요. 그 게임을 켜면 적용돼요.", "ok"); }
+    try { lists.instances = await api("POST", "/api/instances/script", { instance: el.dataset.inst }); await refreshScripts(true); render(); toast("게임 연결 스크립트를 넣었어요. 그 게임을 켜면 적용돼요.", "ok"); }
     catch (e) { toast(e.message, "error"); }
   },
-  async instRefresh() { lists.instances = await api("GET", "/api/instances"); render(); },
+  async instRefresh() { lists.instances = await api("GET", "/api/instances"); await refreshScripts(true); render(); },
   async addChar() { const c = { id: rid("ch"), name: "새 캐릭터", sheet: "", enabled: true, embodied: false, voice: { provider: "", voice: "" }, aliases: "" }; S.characters.push(c); openChar = c.id; markDirty("characters"); render(); },
   async delChar(el) { const c = S.characters[el.dataset.i]; if ((await askOk(`'${c.name}' 캐릭터를 허브에서 지울까요? `))) { S.characters = S.characters.filter((x) => x.id !== c.id); openChar = ""; markDirty("characters"); render(); } },
   charClose() { openChar = ""; render(); },
@@ -3013,6 +3038,7 @@ const actions = {
     try { await api("POST", "/api/instances/script", { instance: el.dataset.inst }); toast("허브 스크립트를 넣었어요. 그 게임을 (다시) 켜면 적용돼요.", "ok"); }
     catch (e) { return toast(e.message, "error"); }
     lists.instances = null; lists.setup = null;
+    await refreshScripts(true);
     loadSetup(() => { if (wiz.open && $("#modal .wizard")) wizShow(); else render(); });
   },
   addConn(el) {
@@ -3079,7 +3105,9 @@ const actions = {
   },
   async chatBridge(el) {
     await save();
-    Object.assign(S, await api("POST", "/api/bridge/chat", { install: Boolean(el.dataset.install) }));
+    Object.assign(S, await api("POST", "/api/bridge/chat", { install: Boolean(el.dataset.install), instance: el.dataset.instance }));
+    lists.instances = null;
+    await refreshScripts(true);
     render(); toast(el.dataset.install ? "설치했어요. 게임을 다시 켜면 적용돼요." : "제거했어요. 게임을 다시 켜면 적용돼요.", "ok");
   },
   async modSetSave() {
@@ -3089,7 +3117,7 @@ const actions = {
     render(); toast("모드 설정을 저장했어요. 게임을 다시 켜면 적용돼요.", "ok");
   },
   async modSetReload() { lists.modSettings = await api("GET", "/api/mod-settings"); render(); },
-  async bridgeRefresh() { await save(); S.bridge = (await api("GET", "/api/state")).bridge; render(); },
+  async bridgeRefresh() { await save(); S.bridge = (await api("GET", "/api/state")).bridge; lists.instances = null; await refreshScripts(true); render(); },
   memTab(el) { memTab = el.dataset.k; for (const p of main.querySelectorAll("[data-mempane]")) p.hidden = p.dataset.mempane !== memTab; for (const b of main.querySelectorAll("[data-act=memTab]")) { const on = b.dataset.k === memTab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); } },
   memEdit(el) { memEdit.add(el.dataset.k); const card = el.closest(".editable"); card.classList.add("editing"); $("textarea", card)?.focus(); },
   memCancel(el) { memEdit.delete(el.dataset.k); const card = el.closest(".editable"); for (const t of card.querySelectorAll("textarea")) t.value = t.defaultValue; card.classList.remove("editing"); },
@@ -3176,6 +3204,8 @@ const actions = {
   statsToggle() { localStorage.setItem("hub-stats-open", statsOpen() ? "0" : "1"); drawPlayLive(); },
   topToggle() { if (railWide()) localStorage.setItem("hub-top-hidden", topHidden() ? "0" : "1"); else railOver = !railOver; render(); },
   sessionToggle() { return toggleSession(); },
+  workPause() { return workControl(true); },
+  workResume(el) { return workControl(false,el.dataset.name); },
   feedFilter(el) { playMenu = ""; localStorage.setItem("hub-feed", el.dataset.k === "talk" ? "talk" : "all"); render(); },
   async placeDel(el) { S.life.places.splice(el.dataset.i, 1); await saveLife("places"); },
   async placeGuard(el) {
@@ -3596,11 +3626,13 @@ const GAME_SHORT = { zomboid:"좀보이드", sims:"심즈", minecraft: "마인�
 // v0.35.2: what the game script needs, for the badge next to "게임 연결" (null = nothing)
 function scriptNeed() {
   const c = (S.bridge || {}).chat || {};
-  if (S.config.game.mode !== "minecraft" || !c.instance || !c.hasKubeJS) return null;
+  if (S.config.game.mode !== "minecraft") return null;
+  const other = lists.scriptUpdates?.length ? {text:"다른 팩", title:"다른 팩의 연결 스크립트 업데이트 필요 · 게임팩 목록에서 업데이트해 주세요 ("+lists.scriptUpdates.join(", ")+")"} : null;
+  if (!c.instance || !c.hasKubeJS) return other;
   if (!c.installed) return { text: "설치", title: "게임 연결 스크립트가 아직 없어요 · 게임 연결에서 설치하고 게임을 다시 켜 주세요" };
   if (!c.current) return { text: "업데이트", title: "게임 연결 스크립트가 예전 버전이에요 · 게임을 끄고 게임 연결에서 업데이트한 뒤 게임을 다시 켜 주세요" };
   if (c.running && c.stamp && c.running !== c.stamp) return { text: "게임 재시작", title: "스크립트는 새 버전인데 게임은 아직 예전 스크립트로 돌고 있어요 · 게임을 다시 켜 주세요" };
-  return null;
+  return other;
 }
 // ==================== v0.127.0: the settings in one place (list on the left, one page each), the look page with its preview,
 // and the windows of the play screen. (Part of app.js: a hub that still runs the version before serves no new file.)
@@ -4007,17 +4039,27 @@ function render() {
 matchMedia("(max-width: 1080px)").addEventListener("change", () => { railOver = false; if (S && tab === "play") render(); });
 
 // ---------- live updates ----------
+let scriptCheck = 0;
+async function refreshScripts(afterAction = false) {
+  if (S.config.game.mode !== "minecraft") return;
+  const request = ++scriptCheck, instance = S.bridge?.chat?.instance;
+  const r = await api("GET", "/api/bridge-status");
+  if (request !== scriptCheck || instance !== S.bridge?.chat?.instance || S.config.game.mode !== "minecraft") return;
+  const before = JSON.stringify([scriptNeed(), lists.scriptUpdates || [], instance]);
+  S.bridge = { ...S.bridge, chat:r.chat };
+  lists.scriptUpdates = r.others || [];
+  const changed = before !== JSON.stringify([scriptNeed(), lists.scriptUpdates, r.chat.instance]);
+  if (!changed && !afterAction) return;
+  lists.setup = null;
+  if (changed && !afterAction) lists.instances = null;
+  renderNav();
+  if ($("#scriptAlert")) $("#scriptAlert").innerHTML = stripHtml();
+  if (!afterAction && tab === "game" && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) render();
+}
 function connect() {
-  // v0.35.2: keep the script badge in the menu fresh (installed by hand, game restarted …)
-  setInterval(async () => {
-    try {
-      if (S.config.game.mode!=="minecraft") return;
-      const r = await api("GET", "/api/bridge-status");
-      const before = JSON.stringify(scriptNeed());
-      S.bridge = { ...(S.bridge || {}), chat: r.chat };
-      if (JSON.stringify(scriptNeed()) !== before) { renderNav(); if (tab === "game" && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) render(); }
-    } catch {}
-  }, 15000);
+  const pollScripts = () => refreshScripts().catch(() => {});
+  pollScripts();
+  setInterval(pollScripts, 15000);
   const es = new EventSource("/api/events");
   api("POST", "/api/sound", { on: soundOn }).catch(() => {});   // v0.47.0: the PC speaker output follows this page's sound button
   es.addEventListener("status", (e) => {

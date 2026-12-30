@@ -298,6 +298,7 @@ export class Engine {
       sessionId: this.session?.id || null,
       startedAt: this.session?.startedAt || null,
       game: this.gameStatus,
+      workGuard: this.cfg.game.mode==="minecraft" ? { quiet: Boolean(this.workLinkQuiet), held:this.modBrain?.heldWork?.() || [] } : undefined,
       pz: this.cfg.game.mode === "zomboid" ? this.pz.view() : undefined,
       sims: this.cfg.game.mode === "sims" ? this.sims.view() : undefined,
       tale: this.cfg.game.mode === "general" ? this.tale.view() : undefined,
@@ -491,6 +492,7 @@ export class Engine {
    * orders, steps, followers, dismissals … (like a hub restart) and the engine's own per-world bits.
    */
   resetWorldState({ instance = false } = {}) {
+    this.workLinkQuiet = false;
     try { this.modBrain?.res?.save?.(true); } catch {}
     try { this.modBrain?.resetWorld?.(); } catch (e) { this.log("hub", `reset: ${e.message}`); }
     this.guardHits = {}; this.workZones = []; this.climb.clear(); this.bossLines = []; this.chestScanAt = null;
@@ -764,6 +766,7 @@ export class Engine {
   }
 
   startGame() {
+    this.workLinkQuiet = false;
     if (this.side) {
       this.stateRaw = null; this.gameState = null; this.gameNow = null;
       this.lastAlive = 0;
@@ -1086,6 +1089,42 @@ export class Engine {
     if (quietFor >= minutes * 60_000 && gameAlive) this.run(true);
   }
 
+  // No heartbeat can also mean a pause menu or loading screen. Do not diagnose a
+  // crash, teleport, kill the game or count failures from an old snapshot.
+  watchWorkLink(cur) {
+    const last = this.stateRaw?.at, now = Date.now();
+    const quiet = Boolean(this.cfg.game.minecraft.modBridge && last && last >= (this.session?.startedAt || 0)-5000 &&
+      last > (this.leftAt || 0) && now-last >= 30000 && !(cur?.at > last) && this.store.characters.some(c=>c.enabled!==false && c.embodied));
+    const held = this.modBrain?.heldWork?.().map(x=>x.name).join("\n") || "";
+    if (!!this.workLinkQuiet===quiet && (this.heldNames || "")===held) return;
+    this.heldNames=held;
+    if (this.workLinkQuiet && !quiet) {
+      this.modBrain?.jobProg?.clear();
+      this.modBrain?.gotoSeen?.clear();
+    }
+    this.workLinkQuiet=quiet;
+    this.emit("status",this.status());
+  }
+  setWorkHold(pause, arg = "") {
+    const mb = this.modBrain;
+    const all = !arg || /^(all|다|다들|모두|전부)$/i.test(arg);
+    const cast = this.store.characters.filter(c=>c.enabled!==false && c.embodied);
+    const targets = all ? cast : cast.filter(c=>[c.name,...String(c.aliases||"").split(/[,，、\n]/)].some(s=>s.trim().toLowerCase()===arg.toLowerCase()));
+    if (!targets.length || (!all && targets.length!==1)) {
+      const msg = "작업을 제어할 동료의 이름을 확인해 주세요.";
+      this.systemChat("§7[허브] "+msg+"§r"); this.notice("warn",msg); return;
+    }
+    const affected = pause ? targets : targets.filter(c=>mb.workHeld(c.name));
+    for (const c of affected) {
+      if (pause) mb.holdWork(c.name);
+      else mb.releaseWork(c.name);
+    }
+    if (!pause) {
+      const text=affected.length ? affected.map(c=>c.name).join(", ")+" · 작업 정지 해제. 필요한 일은 다시 부탁해 주세요." : "정지한 동료가 없어요.";
+      this.systemChat("§7[허브] "+text+"§r");
+      this.add({kind:"event",type:"note",text});
+    }
+  }
   /** Every few seconds: player state from the game script, and new screenshots (F2). */
   watchGame() {
     if (!this.session) return;
@@ -1093,6 +1132,7 @@ export class Engine {
     if (!dir) return;
     const user = this.cfg.userName || "";
     const cur = readGameState(dir);
+    this.watchWorkLink(cur);
     if (!cur && this.cfg.game.minecraft.modBridge && Date.now()-(this.commandCheckAt||0)>30000) {
       this.commandCheckAt=Date.now();
       try { syncCommandFallback(this.store,dir); } catch (err) { this.log("hub","command preference: "+err.message); }
@@ -1347,7 +1387,7 @@ export class Engine {
     for (const z of this.workZones) protect.push(z.zone);
     const caveParty = !this.worldAsk && this.stateRaw?.dimension==="society:skull_cavern"
       ? this.modBrain?.caveParty() : [];
-    return writeGameCfg(dir, this.cfg, { ...this.chatNames(), evRead: this.evLast, chestHomes, chestLabels, caveParty, sunGeneral, sunStorage, sunDeposit, sunBase, butterfly, following: this.following(), company: this.modBrain?.companyTargets?.() || {}, trip: this.modBrain?.trip?.cfg(), followTo: this.modBrain?.followTargets() || {}, roles: Object.fromEntries((this.modBrain?.embodied?.() || []).map(c=>[c.name.toLowerCase(),this.modBrain.modeFor(c)])), roam: this.modBrain?.roamers?.() || [], restUntil: this.modBrain?.moments?.restUntil?.() || {}, shot: this.shotId, acts: this.acts || [], modHunger: this.modHunger(), skins: this.skinMap(), protect, charIds: ids, arriving: this.arrivals.names(), vibes: this.modBrain?.vibeMap?.() || {}, progress: this.modBrain?.progressText?.() || "", jobItems: this.modBrain?.jobItems?.() || {}, swimTo: this.modBrain?.swimTargets?.() || {}, climb: Object.fromEntries([...this.climb].filter(([, t]) => t > Date.now())), ownChests: this.modBrain?.ownChestList?.() || [], freeChests: this.modBrain?.freeChestList?.() || [], nameColors: this.nameColorMap(), protectMobs: this.protectMobs(), packSkills, typing: this.modBrain?.typingList?.() || [], matchNames: this.modBrain?.present?.().map(c => c.name) || [], countKills: Boolean(this.modBrain?.moments?.contest?.it?.kills || this.modBrain?.tracksKills?.()) });
+    return writeGameCfg(dir, this.cfg, { ...this.chatNames(), workStops: (this.modBrain?.heldWork?.() || []).map(({name,at,until})=>({name,at,until})), evRead: this.evLast, chestHomes, chestLabels, caveParty, sunGeneral, sunStorage, sunDeposit, sunBase, butterfly, following: this.following(), company: this.modBrain?.companyTargets?.() || {}, trip: this.modBrain?.trip?.cfg(), followTo: this.modBrain?.followTargets() || {}, roles: Object.fromEntries((this.modBrain?.embodied?.() || []).map(c=>[c.name.toLowerCase(),this.modBrain.modeFor(c)])), roam: this.modBrain?.roamers?.() || [], restUntil: this.modBrain?.moments?.restUntil?.() || {}, shot: this.shotId, acts: this.acts || [], modHunger: this.modHunger(), skins: this.skinMap(), protect, charIds: ids, arriving: this.arrivals.names(), vibes: this.modBrain?.vibeMap?.() || {}, progress: this.modBrain?.progressText?.() || "", jobItems: this.modBrain?.jobItems?.() || {}, swimTo: this.modBrain?.swimTargets?.() || {}, climb: Object.fromEntries([...this.climb].filter(([, t]) => t > Date.now())), ownChests: this.modBrain?.ownChestList?.() || [], freeChests: this.modBrain?.freeChestList?.() || [], nameColors: this.nameColorMap(), protectMobs: this.protectMobs(), packSkills, typing: this.modBrain?.typingList?.() || [], matchNames: this.modBrain?.present?.().map(c => c.name) || [], countKills: Boolean(this.modBrain?.moments?.contest?.it?.kills || this.modBrain?.tracksKills?.()) });
   }
   /** v0.50.2: mob ids (regexes) the companions never hurt - the user's list + the pack's livestock (Sunlit: splendid slimes). */
   protectMobs() {
@@ -1520,6 +1560,7 @@ export class Engine {
    * shared turn to pick something to do by themselves (one model call for all of them).
    */
   async freeTimeCheck(force = false) {
+    if (this.workLinkQuiet) return false;
     const mc = this.cfg.game.minecraft, now = Date.now();
     const minutes = Number(mc.modAutonomyMinutes ?? 5) || 0;
     if (!this.session || !this.modBrain || !this.modCharacters().length || (!minutes && !force) || this.freeBusy) return false;
@@ -1640,6 +1681,7 @@ export class Engine {
   }
   /** Hand a line to the in-game companions as if the player had said it in chat (needs the game script). */
   pushModInbox(text) {
+    if (this.workLinkQuiet) return false;
     const dir = this.instanceDir();
     if (!dir || !this.modCharacters().length || !hasChatScript(dir, true)) return false;
     this.inSeq = Math.max(Date.now(), (this.inSeq || 0) + 1);
@@ -1660,6 +1702,8 @@ export class Engine {
     this.opWaitAt = this.pendingOps().find((op) => /^(give|cmd|tp|build)$/.test(op.op))?.id || 0;
   }
   pushOp(op) {
+    const stop = op.op==="cmd" && op.line==="stop";
+    if (!stop && (this.workLinkQuiet || [op.name,op.from,op.who].some(n=>n && this.modBrain?.workHeld?.(n)))) return 0;
     const dir = this.instanceDir();
     this.inSeq = Math.max(Date.now(), (this.inSeq || 0) + 1);
     const next = { ...op, id: this.inSeq };
@@ -2337,6 +2381,10 @@ export class Engine {
       return;
     }
     if (ev.kind === "joinDry") { this.add({ kind: "event", type: "note", text: `${ev.name}: 접속 때 물속이라 플레이어 옆으로 옮김 (모드 길찾기가 게임을 멈추지 않게)` }); return; }
+    if (ev.kind === "stageRest") {
+      this.add({kind:"event",type:"note",text:`동료 작업 오류 반복 · ${ev.stage} 기능만 ${ev.seconds}초 뒤에 다시 시도해요.`});
+      return;
+    }
     if (ev.kind === "stageDied") { this.log("hub", `game script: hands part "${ev.stage}" died without a catchable error (x${ev.count})`); return; }
     if (ev.kind === "bucket") {
       // v0.47.1: the hub's bucket filling (start / end)
@@ -2927,6 +2975,7 @@ export class Engine {
     if (mc.chatCommands === false || !isChatCommand(text) || !this.modBrain) return false;
     const [cmd, ...rest] = fixChatCommand(text).slice(1).split(/\s+/);
     const arg = rest.join(" ").trim();
+    if (cmd==="긴급정지" || cmd==="재개") { this.setWorkHold(cmd==="긴급정지",arg); return true; }
     const nick = this.gameStatus.playerName || mc.playerName || this.cfg.userName || "";
     const all = /^(all|every(one|body)?|다|모두|전부|다들)$/i.test(arg);
     const targets = all ? this.modCharacters().map((c) => c.name) : arg ? [this.modBrain.resolve(arg)?.name].filter(Boolean) : this.modCharacters().slice(0, 1).map((c) => c.name);
@@ -3391,6 +3440,7 @@ export class Engine {
 
   /** v0.61.6: the player left the world - the jobs as they are now go to data\resume.json (picked up after the next join). */
   playerLeft() {
+    this.workLinkQuiet = false;
     if (Date.now() - (this.leftAt || 0) < 20_000) return;
     this.leftAt = Date.now();
     this.shotsAfter = Infinity;

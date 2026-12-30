@@ -108,7 +108,7 @@ export const CHOP_CMD_RE = /^(?:(?:get|mine|collect|gather)\s+((?:[a-z0-9_]+:)?[
 const RESUME_RE = /^Info:\s*\[hub\]\s*\(resume\)\s*([^\n]+?)\s*(?:\|\|[\s\S]*)?$/i;
 export { CHAT_HELP } from "./chathelp.mjs";
 /** "!tp Steve", "!bring all", "!where", "!fetch Alex" (+ !teleport !goto / !call !come !summon / !pos !coords / !pickup !loot; Korean: !텔포 !불러 !위치 !주워): done by the hub, no model call. */
-export const CHAT_CMD_RE = /^[!！](일행|party|철거|unbuild|teardown|농장|퀘스트|퀘|quests?|가방|배낭|backpacks?|bag|pack|tp|teleport|goto|텔포|순간이동|bring|call|come|summon|불러|소환|where|pos|coords|위치|좌표|fetch|pickup|loot|주워|here|mark|여기|places|장소|stairs|계단|선두|광질|mine|minecrew|lead|up|comeup|climb|올라와|올라|tunnel|strip|나란히|일자|옆굴|chests?|storage|창고|상자|창고기억|창고재분류|창고정리|정리|sort|organize|level|lv|xp|레벨|경험치|enchant|인챈트|인첸트|마법부여|scatter|explore|scout|흩어져|탐험|정찰|area|corner|구역|모서리|범위|help|commands|도움|도움말|명령어|명령|spawn|스폰|worldspawn|월드스폰|bed|home|침대|집에|warp|이동|protect|보호|할일|오더|orders?|jobs?|해제|clear|release|거래|trades?|villagers?|주민|여기봐|저기봐|봐|ping|look|핑|내기|contest|bet|시합|데스매치|데스메치|deathmatch|dm|배틀로얄|배로|br|battle|battleroyale|스모|sumo|경기|match)(?=\s|$)/i;
+export const CHAT_CMD_RE = /^[!！](긴급정지|재개|일행|party|철거|unbuild|teardown|농장|퀘스트|퀘|quests?|가방|배낭|backpacks?|bag|pack|tp|teleport|goto|텔포|순간이동|bring|call|come|summon|불러|소환|where|pos|coords|위치|좌표|fetch|pickup|loot|주워|here|mark|여기|places|장소|stairs|계단|선두|광질|mine|minecrew|lead|up|comeup|climb|올라와|올라|tunnel|strip|나란히|일자|옆굴|chests?|storage|창고|상자|창고기억|창고재분류|창고정리|정리|sort|organize|level|lv|xp|레벨|경험치|enchant|인챈트|인첸트|마법부여|scatter|explore|scout|흩어져|탐험|정찰|area|corner|구역|모서리|범위|help|commands|도움|도움말|명령어|명령|spawn|스폰|worldspawn|월드스폰|bed|home|침대|집에|warp|이동|protect|보호|할일|오더|orders?|jobs?|해제|clear|release|거래|trades?|villagers?|주민|여기봐|저기봐|봐|ping|look|핑|내기|contest|bet|시합|데스매치|데스메치|deathmatch|dm|배틀로얄|배로|br|battle|battleroyale|스모|sumo|경기|match)(?=\s|$)/i;
 const CHAT_WORDS = CHAT_CMD_RE.source.replace(/^.*?\(/, "").replace(/\)\(\?=.*$/, "").split("|");
 // v0.34.1: short English words that are also ordinary chat ("!hello" is not "!help") are never typo targets
 const NO_FUZZY = new Set(["help", "home", "bed", "warp", "spawn", "worldspawn", "area"]);
@@ -763,6 +763,8 @@ export class ModBrain {
     this.heardPlayer = new Map(); // v0.32: lowercase name -> when the mod last brought it a player line
     this.playerWaiters = new Set();
     this.incarnations = new Map();
+    this.workFailures = new Map();
+    this.workProgress = new Map();
     this.directTurns = new Map();
     this.farTurns = new Map();
     this.repairs = new Map();
@@ -1783,6 +1785,96 @@ export class ModBrain {
       }
     }
     if (changed) { this.store.saveLife(); this.engine.emit("life",{life}); }
+  }
+  // The log, game script and model can all report the same failed attempt.
+  // Track actual starts, not messages, and keep the item even if its requested count changes.
+  workKey(me, command) {
+    const line = String(command || "").trim().toLowerCase().replace(/^@/, "").replace(/\bminecraft:/g, "").replace(/\s+/g," ");
+    if (!line || /^(stop|idle|follow|bodylang|agentic|작업)( |$)/.test(line)) return "";
+    const item = /^(get|craft|make|mine|collect|gather|smelt) ([\w:/.-]+)(?: \d+)?$/.exec(line);
+    return (this.bodyOf(me)?.dim || this.engine.stateRaw?.dimension || "") + "|" +
+      (item ? item[1].replace(/^(make|craft)$/,"get") + " " + item[2] : line.slice(0,140));
+  }
+  workResult(name, command, ok, attempt, reason = "") {
+    const me = name.toLowerCase(), key = this.workKey(me,command), now = Date.now();
+    if (!key || this.isDismissed(me) || this.workHeld(me) || this.engine.workLinkQuiet || this.match?.busy(me)) return false;
+    // The mod has not scanned a newly reached area yet. Only its retry is a real attempt.
+    if (!ok && this.canWarmRetry(me,{command,error:reason})) return false;
+    const history = ((this.workFailures ||= new Map()).get(me) || []).filter(x => now-x.at < 600000);
+    const item = /^(?:get|mine|collect|gather|craft|make|smelt)\s+(?:minecraft:)?([\w:.-]+)/i.exec(command)?.[1];
+    const count = inv => Number(inv?.[item] ?? inv?.["minecraft:"+item]) || 0;
+    const bag = this.bodyOf(me)?.inv, start = this.jobStart?.get(me);
+    const gained = item && bag && ((start?.cmd === command && count(bag)>count(start.inv)) ||
+      history.some(x=>x.key===key && x.have!=null && count(bag)>x.have));
+    const id = attempt ?? this.jobAt.get(me);
+    if (ok || gained) {
+      if (id != null) (this.workProgress ||= new Map()).set(me,{key,id});
+      // Progress breaks the rapid failure streak. Keep other recurring goals
+      // so a successful detour cannot hide a loop on the original task.
+      this.workFailures.set(me, history.filter(x => x.key !== key).map(x=>({...x, beforeProgress:true})));
+      return false;
+    }
+    const progress = this.workProgress?.get(me);
+    if (progress?.key===key && progress.id===id) return false;
+    if (id == null || history.some(x=>x.key===key && x.id===id)) return false;
+    history.push({key, id, at:now, have:item && bag ? count(bag) : null});
+    this.workFailures.set(me, history.slice(-24));
+    const repeated = history.filter(x => x.key===key).length >= 3;
+    if (!repeated && history.filter(x=>!x.beforeProgress && now-x.at<120000).length<6) return false;
+    const why = (repeated ? "같은 작업 3회 실패" : "2분 사이 작업 6회 실패") + " · " + String(command).slice(0,80);
+    this.engine.log("hub", name+" work paused: "+why+" · "+String(reason).slice(0,160));
+    this.holdWork(name, why);
+    return true;
+  }
+  workHeld(name) {
+    const record = this.store?.saveMeta?.[this.store.config.world]?.workHolds?.[String(name).toLowerCase()];
+    return record && (record.manual || record.until>Date.now()) ? record : null;
+  }
+  heldWork() {
+    return this.store.characters.filter(c=>c.embodied && c.enabled!==false && this.workHeld(c.name))
+      .map(c=>({name:c.name,...this.workHeld(c.name)}));
+  }
+  holdWork(name, why = "") {
+    const me = name.toLowerCase(), now = Date.now(), world = this.store.config.world;
+    const meta = (this.store.saveMeta ||= {})[world] ||= {game:"minecraft"};
+    const holds = meta.workHolds ||= {}, old = holds[me];
+    if (old?.manual || (why && old?.until>now)) return;
+    const manual = !why || Boolean(old && now-old.at<1800000);
+    const record = {at:now, manual, until:manual ? 0 : now+300000, why:why || "직접 정지"};
+    Object.defineProperty(holds,me,{value:record,writable:true,enumerable:true,configurable:true});
+    // Invalidate drafts and pending retries before sending the one stop. Keep world
+    // memory, unfinished works and the mod's own entity and inventory intact.
+    const dismissed = this.dismissed?.get(me);
+    this.engine.cancelPendingOps?.(name);
+    this.workProgress?.delete(me);
+    this.forgetChar(name);
+    if (dismissed) this.dismissed.set(me,dismissed);
+    for (const map of [this.workFailures,this.noWood,this.jobEnded,this.sentCommands,this.sortRetry,this.building,this.jobStart,this.blockedWork,this.jobProg,this.gotoSeen,this.owed,this.lastReq,this.moments.breaks,this.moments.visits]) map?.delete(me);
+    this.designer?.cancel(name, "work stopped");
+    this.store.writeSaveMeta?.();
+    const saved = this.store.read?.("resume.json", null);
+    if (saved?.world===world && saved.jobs && (!saved.saveId || saved.saveId===meta.saveId)) {
+      for (const n of Object.keys(saved.jobs)) if (n.toLowerCase()===me) delete saved.jobs[n];
+      this.store.write("resume.json",saved);
+    }
+    const waiting = this.engine.arrivals?.jobs;
+    for (const n of Object.keys(waiting || {})) if (n.toLowerCase()===me) delete waiting[n];
+    if (!dismissed && !this.engine.workLinkQuiet) this.engine.pushOp({op:"cmd",name,line:"stop",started:-1,workStop:now});
+    const text = name+" · "+record.why+" · "+(manual?"작업 정지":"5분간 작업 정지")+" (!재개 "+name+")";
+    this.engine.add({kind:"event",type:"note",text});
+    this.engine.systemChat?.("§6[허브] "+text+"§r");
+    this.engine.writeCfg?.();
+    this.engine.emit?.("status",this.engine.status?.());
+  }
+  releaseWork(name) {
+    const me = name.toLowerCase(), holds = this.store.saveMeta?.[this.store.config.world]?.workHolds;
+    if (!holds?.[me]) return;
+    if (this.engine.pendingOps?.().some(op=>op.workStop && op.name===name)) this.engine.cancelPendingOps(name);
+    delete holds[me];
+    this.workFailures.delete(me);
+    this.store.writeSaveMeta?.();
+    this.engine.writeCfg?.();
+    this.engine.emit?.("status",this.engine.status?.());
   }
   rememberBlocked(me,command) {
     if (this.engine.packProfile?.()?.id!=="sunlit" || this.lastSource.get(me)==="player" ||
@@ -3221,8 +3313,13 @@ export class ModBrain {
       } else if (fix?.ask) {
         // held back: it would only fail or wander off; the companion asks instead (what came after it waits with it)
         this.engine.log("hub", `${name}: "${part}" held back - ${fix.why}`);
+        // Rejected before note() assigns a job start. Count this request exactly once.
+        if (this.workResult(name,part,false,Symbol(),fix.why)) {
+          answer.command = ""; answer.message = "";
+          return answer;
+        }
         this.engine.hubNote(name, fix.ask, 0);
-        if (this.steps.get(me)?.list?.length) this.stopWaiting(name,"제작 조건을 충족하지 못했어요 · " + fix.why);
+        if (this.steps.get(me)?.list?.length) this.stopWaiting(name,"제작 조건을 충족하지 못했어요 · " + fix.why,undefined,false);
         this.stats.hubActs++; this.stats.heldBack = (this.stats.heldBack || 0) + 1;
         break;
       }
@@ -4641,7 +4738,7 @@ export class ModBrain {
     ].join("\n");
   }
 
-  embodied() { return this.store.characters.filter((c) => c.enabled !== false && c.embodied); }
+  embodied() { return this.store.characters.filter((c) => c.enabled !== false && c.embodied && !this.workHeld(c.name)); }
   /** v0.46.1: the embodied companions that are in the world (not sent away by the player with Player2NPC's dismiss). */
   present() { return this.embodied().filter((c) => !this.isDismissed(c.name) && !this.engine.arrivals?.waiting?.(c.name)); }   // v0.94.0: nor those still logging on
   isDismissed(name) { return Boolean(this.dismissed?.has(String(name || "").toLowerCase())); }
@@ -5682,6 +5779,7 @@ export class ModBrain {
           continue;
         }
       }
+      if (stalled && this.workResult(c.name,job,false,since,"no progress")) { out.push(c.name); continue; }
       this.rememberBlocked(me,job);
       this.steps.delete(me);
       // v0.42.4: on free time / its own things it stops and picks something else instead of following the player
@@ -5903,20 +6001,25 @@ export class ModBrain {
    * failed 1 s later, the hub marked the spot bad and sent it 69 blocks on, where the same happened, then off exploring.
    * A mine / get that fails like that within 15 s of arriving is sent again once after warmRetryMs (6 s), no call.
    */
-  warmRetry(name, fb) {
-    const mc = this.mc(), me = String(name).toLowerCase();
-    if (mc.warmRetry === false || fb?.ok) return false;
+  canWarmRetry(me, fb) {
+    if (this.mc().warmRetry === false || fb?.ok) return false;
     if (!/^(?:mine|get|collect|gather)\s+\S+/i.test(fb.command || "")) return false;
     if (!/no matching block|no_target|within range|no .*in range/i.test(`${fb.error || ""} ${fb.partial || ""}`)) return false;
     const at = this.arrivedAt?.get(me) || 0;
     if (!at || Date.now() - at > 15_000) return false;
+    return Date.now() - (this.warmTried?.get(`${me}|${fb.command}`) || 0) >= 3 * 60_000;
+  }
+  warmRetry(name, fb) {
+    const mc = this.mc(), me = String(name).toLowerCase();
+    if (!this.canWarmRetry(me,fb)) return false;
+    const valid = this.turnGuard(me);
     this.warmTried ||= new Map();
     const key = `${me}|${fb.command}`;
-    if (Date.now() - (this.warmTried.get(key) || 0) < 3 * 60_000) return false;
     this.warmTried.set(key, Date.now());
     const c = this.embodied().find((x) => x.name.toLowerCase() === me);
     const line = fb.command;
     setTimeout(() => {
+      if (!valid() || this.workHeld(me) || this.engine.workLinkQuiet) return;
       const job = String(this.jobs.get(me) || "");
       if (job && job !== line) return;                                   // it got something else to do meanwhile
       if (this.handBusy(c?.name || name) || this.building?.has(me)) return;
@@ -5987,7 +6090,10 @@ export class ModBrain {
     const fb = parseFeedback(text);
     if (!c || !fb) return;
     const key=c.name.toLowerCase();
-    if (!fb.ok && this.jobs.get(key)===fb.command) this.rememberBlocked(key,fb.command);
+    if (!fb.ok && this.jobs.get(key)===fb.command) {
+      if (this.workResult(c.name,fb.command,false,undefined,fb.error)) return;
+      this.rememberBlocked(key,fb.command);
+    }
     if (fb.ok && !fb.partial && !this.dryHere(fb)) {
       const started = this.jobAt.get(c.name.toLowerCase());
       setTimeout(() => {
@@ -6009,13 +6115,15 @@ export class ModBrain {
           if (plan && !plan.waitBuild && !plan.waitHand) { this.planFinished(me,plan,fb.command); this.steps.delete(me); }
           return;
         }
+        this.workResult(c.name,fb.command,true);
         this.finishCommand(c.name,fb.command,"game log");
       }, Number(this.mc().logFbWaitMs ?? 1200)).unref?.();
       return;
     }
     if (this.mc().resPlanner === false || !this.dryHere(fb)) return;
-    const me = c.name.toLowerCase(), at = Date.now();
+    const me = c.name.toLowerCase(), at = Date.now(), valid = this.turnGuard(c.name);
     setTimeout(() => {
+      if (!valid(true) || this.workHeld(me) || this.engine.workLinkQuiet) return;
       const seen = this.fbSeen?.get(me);
       if (seen && seen.cmd === fb.command && seen.at >= at - 1000) return;            // the mod passed it on
       if (String(this.jobs.get(me) || "") !== fb.command || this.handBusy(c.name) || this.building?.has(me)) return;
@@ -6068,13 +6176,14 @@ export class ModBrain {
       this.engine.log("hub", ev.name + ": result recovered from game state " + ev.kind + " #" + ev.op);
     }
   }
-  stopWaiting(name, reason, op) {
+  stopWaiting(name, reason, op, countFailure = true) {
     const me = name.toLowerCase(), p = this.steps.get(me);
     const h = this.hands.get(me), b = this.building?.get(me);
     if (op && h?.id !== op && b?.id !== op && p?.handId !== op && p?.buildId !== op && this.sentCommands?.get(me)?.id !== op) return;
     const ownsPlan = !op || p?.handId === op || p?.buildId === op || this.sentCommands?.get(me)?.id === op ||
       (p?.waitHand && !p.handId && h?.id === op) || (p?.waitBuild && !p.buildId && b?.id === op);
     const label = (ownsPlan && p?.current) || h?.kind || this.jobs.get(me) || "작업";
+    if (countFailure && ownsPlan && this.workResult(name,label,false,op || this.jobAt.get(me) || p?.at,reason)) return;
     if (ownsPlan) this.rememberBlocked(me,label);
     if (op) this.retireWork(me,op);
     if (op && h?.id === op) this.hands.delete(me);
@@ -6166,6 +6275,8 @@ export class ModBrain {
     this.retireWork(me,hand.id);
     if (this.hands.get(me) === hand) this.hands.delete(me);
     if (hand.kind === "sort" && ev.lack && this.sortRetry?.has(me)) return false;
+    const goal = p?.current || (hand.kind==="craft" && hand.output ? "craft "+hand.output : hand.kind);
+    if (this.workResult(ev.name,goal,hn[2]==="done",hand.id,ev.reason)) return true;
     if (hn[2] === "done" && p?.waitHand && p.list?.length && !p.waitBuild &&
         !(hn[1] === "come" && this.orders.get(me)?.phase === "reporting")) {
       p.ready = this.readyStep(me, hn[1], ev.at);
@@ -7064,6 +7175,7 @@ Only when nothing useful is left: "command":"" and "rest":true.${helper ? ` You 
         const m = /^(?:get|craft)\s+(?:minecraft:)?([a-z0-9_]+)/i.exec(job);
         if (!m || m[1].toLowerCase() !== item || now - (this.noWood.get(me)?.at || 0) < 20_000) continue;
         if (this.isDismissed(me) || this.handBusy(me) || this.jobEnded?.get(me) === job) continue;
+        if (this.workResult(c.name,job,false,undefined,"craft loop")) { hit.push(c.name); continue; }
         this.noWood.set(me, { item, at: now, other: true });
         const e0 = need[0], ore = {iron_ingot:"iron",gold_ingot:"gold",copper_ingot:"copper"}[e0.id];
         const extra = [];
@@ -7096,6 +7208,7 @@ Only when nothing useful is left: "command":"" and "rest":true.${helper ? ` You 
       if (!m || m[1].toLowerCase() !== item || this.isDismissed(me) || this.handBusy(me) || this.jobEnded?.get(me) === job) continue;
       if (now - (this.noWood.get(me)?.at || 0) < 20_000) continue;
       const resume = this.steps.get(me);
+      if (this.workResult(c.name,job,false,undefined,"craft loop")) { hit.push(c.name); continue; }
       this.noWood.set(me, { item, at: now, job, resume, source: this.lastSource.get(me) });
       this.steps.delete(me);
       this.engine.pushOp({ op: "cmd", name: c.name, line: "stop", started: -1 });
@@ -8255,6 +8368,7 @@ Choose a different, safe way to finish this same job. Include the retry and rema
     ];
   }
   serve(name, answer, usage, plan = null, opts = {}) {
+    if (this.workHeld(name) || this.engine.workLinkQuiet) return quietTurn();
     const valid = plan?.guards?.get(name.toLowerCase());
     if (this.isDismissed(name) || (valid && !valid(plan.source !== "player" && !answer?.later)) || callFor.getStore()?.valid?.() === false) return quietTurn();
     // v0.61.0: in a match the hub fights for it - words only (its commands would pull it out of the fight)
@@ -8313,7 +8427,7 @@ Choose a different, safe way to finish this same job. Include the retry and rema
     if (!wordsOnly) this.checkAnnouncement(name,answer,origin);
     if (this.protectJob(name, answer) && !answer.message && plan) this.passTurns(name, plan);
     const done = () => {
-      if (this.isDismissed(name) || valid?.() === false || callFor.getStore()?.valid?.() === false || (opts.beforeNote && !opts.beforeNote())) return { text: QUIET("A newer job takes precedence."), usage };
+      if (this.workHeld(name) || this.engine.workLinkQuiet || this.isDismissed(name) || valid?.() === false || callFor.getStore()?.valid?.() === false || (opts.beforeNote && !opts.beforeNote())) return { text: QUIET("A newer job takes precedence."), usage };
       this.note(name.toLowerCase(), answer.command);
       if (String(answer.command || "").trim() && !/^stop\b/i.test(String(answer.command).trim())) this.owed?.delete(name.toLowerCase());   // v0.66.1: it has work again
       opts.notedVersion = this.jobVersions?.get(name.toLowerCase());
@@ -8355,6 +8469,7 @@ Choose a different, safe way to finish this same job. Include the retry and rema
     const who0 = sys0 && NAME_RE.exec(sys0.content);
     if (!who0) return this.complete0(body);
     const name0 = who0[1].trim();
+    if (this.workHeld(name0) || this.engine.workLinkQuiet) return quietTurn();
     if (this.mc().modMemoryStrip) { try { body = this.stripModMemory(body, name0); } catch (e) { this.engine.log("hub", `mod memory strip: ${e.message}`); } }
     const valid = this.turnGuard(name0);
     if (!valid()) return quietTurn();
@@ -8908,6 +9023,7 @@ Choose a different, safe way to finish this same job. Include the retry and rema
           this.engine.log("hub", `${name}: "${fb.command}" reported finished but ${have}/${want} ${id} in the pockets -> treated as failed`);
         }
       }
+      if (job===fb.command && this.workResult(name,job,fb.ok,null,fb.error)) return quietTurn();
       if (fb.ok) this.fails.delete(me);
       if (fb.ok && /^follow\b/i.test(fb.command) && !fb.result && !fb.partial && /^follow\b/i.test(String(job)) && !plan?.list.length) {
         // follow never ends by itself: this is the game script swapping in the wider follow (or a new job replacing it)

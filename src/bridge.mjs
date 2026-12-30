@@ -1489,6 +1489,7 @@ companionHubOnTick('follow and config tick', event => {
   if (companionHubLeafTick % 20 == 1) {
     let cfg = companionHubTry(() => JsonIO.read('kubejs/${CFG_NAME}'))
     if (cfg) companionHubCfg = cfg
+    if (cfg) companionHubTry(() => companionHubReadStops(event.server, cfg.workStops || []))
   }
   if (companionHubLeafTick % 4 == 0) companionHubTry(() => companionHubActs(event.server))
   if (companionHubLeafTick % 10 != 0) return
@@ -1522,6 +1523,7 @@ companionHubOnTick('follow and config tick', event => {
     let party=companionHubCompanions(event.server), landingChecked=false
     party.forEach(e => {
       if (companionHubDist(e, p) > 160) return
+      if (companionHubWorkHeld(companionHubName(e))) return
       if (companionHubCfg.clearLeaves !== false && !companionHubButterfly(companionHubDim(e),e.x,e.y,e.z,2)) {
         let feet = e.block
         let spots = [feet, feet.up]
@@ -7843,6 +7845,7 @@ function companionHubClimbOk(name) {
   return until > Date.now() && companionHubClimbUsed[name] != until
 }
 function companionHubFollowAgain(e, target) {
+  if (companionHubWorkHeld(companionHubName(e))) return false
   let ex = companionHubTry(() => e.controller.getCommandExecutor())
   if (!ex) return false
   return companionHubTry(() => { ex.execute(String(ex.getCommandPrefix()) + 'follow ' + String(target), () => {}, () => {}); return true }) === true
@@ -13251,8 +13254,49 @@ function companionHubWake(server,op) {
     report(false,stage+' failed')
   }
 }
+// v0.176: config survives a stalled inbox, a server restart or a late spawn.
+// Stop only the individual controller. No forced relocation, despawn or container edits.
+let companionHubHolds = {}, companionHubStopped = {}
+function companionHubWorkHeld(name) {
+  let h = companionHubHolds['#' + String(name || '').toLowerCase()]
+  return h && (!h.until || Number(h.until) > Date.now())
+}
+function companionHubReadStops(server, rows) {
+  let holds = {}
+  rows.forEach(r => { if (r && r.name && (!Number(r.until) || Number(r.until)>Date.now())) holds['#'+String(r.name).toLowerCase()] = r })
+  companionHubHolds = holds
+  Object.keys(companionHubStopped).forEach(k => { if (!holds[k]) delete companionHubStopped[k] })
+  Object.keys(holds).forEach(k => {
+    let r = holds[k], name = String(r.name), n = name.toLowerCase()
+    let e = companionHubByName(server, name)
+    let old = companionHubStopped[k]
+    if (old && old.at == Number(r.at) && old.e === e) return
+    let keep = j => String(j.name || '').toLowerCase() != n
+    // End jobs with their regular cleanup (including the unfinished build receipt).
+    if (n != 'all') ['buildStop','blocksStop','flattenStop','fishStop','chopStop','farmStop','tradeStop','machineStop','exploreStop'].forEach(op => {
+      companionHubTry(() => companionHubOp(server,{op:op, name:name, stay:true, cleanup:true}))
+    })
+    companionHubStairs = companionHubStairs.filter(j => keep(j) || companionHubTry(() => companionHubStairsEnd(server,j,'stopped','stopped')))
+    companionHubComes = companionHubComes.filter(keep)
+    companionHubStores = companionHubStores.filter(keep)
+    companionHubSorts = companionHubSorts.filter(keep)
+    companionHubEnchJobs = companionHubEnchJobs.filter(keep)
+    companionHubFetches = companionHubFetches.filter(keep)
+    companionHubGives = companionHubGives.filter(j => String(j.from).toLowerCase() != n)
+    companionHubRebuilds = companionHubRebuilds.filter(keep)
+    companionHubBuckets = companionHubBuckets.filter(keep)
+    companionHubBanks = companionHubBanks.filter(keep)
+    companionHubSmelts = companionHubSmelts.filter(j => keep(j) || j.state == 'loaded')
+    companionHubAlongDigs = companionHubAlongDigs.filter(keep)
+    companionHubHunts = companionHubHunts.filter(keep)
+    delete companionHubGrabs[n]
+    if (e) companionHubTry(() => e.controller.cancelUserTask())
+    companionHubStopped[k] = { at:Number(r.at), e:e }
+  })
+}
 function companionHubOp(server, op) {
   let kind = String(op.op || '')
+  if (!op.cleanup && (companionHubWorkHeld(op.name) || companionHubWorkHeld(op.from) || companionHubWorkHeld(op.who))) return
   if (kind == 'tpPos') {
     // v0.37: a long goto that got stuck (11-28 21:24-22:00 Alex's "goto 1290 65 52" stood 30 min at a coast) is
     // finished by a jump to the place, in the companion's own dimension, onto free ground at or above the given height
@@ -13595,10 +13639,21 @@ function companionHubStageDone(server) {
   }
 }
 function companionHubStage(name, every, at, fn) {
+  // Only optional job handlers can sleep. Keep the inbox, heartbeat and safety checks alive.
+  let canRest = /^(give|fetch|build|rebuild|chest|machine|enchant|trade|blocks|sort|fishing|chop|bank|farm|bucket|smelting|along|explore|flatten)$/.test(name)
+  let errors = 0, retryAt = 0
   companionHubOnTick('hands ' + name, event => {
     companionHubStageDone(event.server)
+    if (retryAt && Date.now() < retryAt) return
     companionHubStageNow = name
-    try { fn(event.server) } catch (err) { console.log('Companion Hub ' + name + ' failed: ' + err) }
+    try { fn(event.server); errors = 0; retryAt = 0 } catch (err) {
+      console.log('Companion Hub ' + name + ' failed: ' + err)
+      if (canRest && ++errors >= 3) {
+        let seconds = retryAt ? 120 : 30
+        retryAt = Date.now() + seconds * 1000
+        companionHubTry(() => companionHubEvent({ kind:'stageRest', stage:name, seconds:seconds }))
+      }
+    }
     companionHubStageNow = ''
   }, every, at)
 }
@@ -13986,6 +14041,7 @@ export function writeGameCfg(instanceDir, config, extra = {}) {
       companyPickup: mc.followLively!==false && mc.grabHand!==false && Number(mc.alongGatherMin ?? 4)>0,
       followTo: Object.fromEntries(Object.entries(extra.followTo || {}).map(([k, v]) => [String(k).toLowerCase(), String(v)])),
       restUntil: extra.restUntil || {},
+      workStops: extra.workStops || [],
       roles: extra.roles || {},
       freeActivities: mc.freeActivities !== false,
       peerDeals: mc.peerDeals !== false && mc.pocketGive !== false,
@@ -14125,14 +14181,15 @@ export function hasChatScript(instanceDir, relay = false) {
 export function chatStatus(instanceDir) {
   if (!instanceDir) return { instance: "", hasKubeJS: false, installed: false, current: false };
   const kube = path.join(instanceDir, "kubejs");
-  const client = path.join(kube, "client_scripts", SCRIPT_NAME), relay = path.join(kube, "server_scripts", RELAY_NAME);
-  const installed = fs.existsSync(client);
+  const relay = path.join(kube, "server_scripts", RELAY_NAME);
+  const bundle = Object.entries(connectionScripts());
+  const installed = bundle.some(([file]) => fs.existsSync(path.join(instanceDir, file)));
   return {
     instance: instanceDir,
     hasKubeJS: fs.existsSync(path.join(kube, "client_scripts")) || kubeJar(instanceDir),
     installed,
     relay: fs.existsSync(relay),
-    current: installed && same(client, CHAT_SCRIPT) && same(relay, RELAY_SCRIPT) && same(path.join(kube, "startup_scripts", TIDY_NAME), TIDY_SCRIPT) && same(path.join(kube, "startup_scripts", WEAR_NAME), WEAR_SCRIPT),
+    current: installed && bundle.every(([file, text]) => same(path.join(instanceDir, file), text)),
     // v0.35.2: the script the running game reports (state file of the last 30 s): "" = no game running / too old to say
     running: runningStamp(instanceDir),
     stamp: RELAY_STAMP,
@@ -14152,10 +14209,10 @@ export function installChat(instanceDir) {
   if (!st.instance) throw new Error("게임 폴더를 찾지 못했어요. '읽을 게임'을 먼저 골라 주세요.");
   if (!st.hasKubeJS) throw new Error("이 게임(인스턴스)에는 KubeJS 모드가 없어서 이 방법을 쓸 수 없어요.");
   const kube = path.join(instanceDir, "kubejs");
-  for (const [relative, script] of Object.entries(connectionScripts())) {
-    const file = path.join(instanceDir, relative);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, script, "utf8");
+  for (const [file, text] of Object.entries(connectionScripts())) {
+    const target = path.join(instanceDir, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    if (!same(target, text)) fs.writeFileSync(target, text, "utf8");
   }
   if (!fs.existsSync(path.join(kube, OUT_NAME))) writeChatLines(instanceDir, []);
   return chatStatus(instanceDir);
