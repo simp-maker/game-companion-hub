@@ -1,0 +1,15 @@
+{
+  "id": "playerengine-1.4.0-guard",
+  "title": "PlayerEngine 1.4.0 동료 행동 오류 자동 복구",
+  "about": "동료의 행동 처리 중 런타임 예외가 나면 그 동료의 작업과 이동을 취소하고 잠시 쉬었다 다시 움직이게 해요. 게임 연결 스크립트도 업데이트해 주세요.",
+  "mod": "PlayerEngine",
+  "version": "1.4.0",
+  "jar": "^playerengine-forge-1\\.20\\.1-1\\.4\\.0\\.jar$",
+  "entries": [
+    {
+      "name": "com/player2/playerengine/PlayerEngineController.class",
+      "orig": "bad33e003780c0af7fafbaf9b41f9e95d56582d7bd8bf70d681efeebaf9cb56a",
+      "patched": "911a48ab0e540f467529b2175180bb461674e72241e971f383bbaee1eea83302"
+    }
+  ]
+}

@@ -681,6 +681,7 @@ function companionHubSwimTick(server) {
   let speed = Math.max(0.08, Math.min(0.4, Number(companionHubCfg.swimSpeed || 0.2)))
   companionHubSwimmers.forEach(s => {
     let e = s.e
+    if (companionHubWorkHeld(companionHubName(e))) return
     if (!companionHubTry(() => e.isAlive())) return
     let t = s.t
     let dx = t[0] - e.x, dz = t[2] - e.z, d = Math.sqrt(dx * dx + dz * dz)
@@ -1489,7 +1490,7 @@ companionHubOnTick('follow and config tick', event => {
   if (companionHubLeafTick % 20 == 1) {
     let cfg = companionHubTry(() => JsonIO.read('kubejs/${CFG_NAME}'))
     if (cfg) companionHubCfg = cfg
-    if (cfg) companionHubTry(() => companionHubReadStops(event.server, cfg.workStops || []))
+    companionHubTry(() => companionHubReadStops(event.server, (cfg || companionHubCfg).workStops || []))
   }
   if (companionHubLeafTick % 4 == 0) companionHubTry(() => companionHubActs(event.server))
   if (companionHubLeafTick % 10 != 0) return
@@ -13358,7 +13359,30 @@ function companionHubWake(server,op) {
 }
 // v0.176: config survives a stalled inbox, a server restart or a late spawn.
 // Stop only the individual controller. No forced relocation, despawn or container edits.
-let companionHubHolds = {}, companionHubStopped = {}
+let companionHubHolds = {}, companionHubStopped = {}, companionHubFaults = {}
+// The Java guard belongs to one controller. Mirror its cooldown locally even
+// before the next hub poll, and report each fault once. Older jars have no marker.
+function companionHubReadFaults(server, holds) {
+  let now = Date.now()
+  companionHubCompanions(server).forEach(e => companionHubTry(() => {
+    let at = Number(e.controller.companionHubFaultAt)
+    if (!(at > 0) || at > now || now-at > 180000) return
+    let name = companionHubName(e)
+    if (!name) return
+    let k = '#' + name.toLowerCase(), prev = companionHubFaults[k]
+    let wait = Math.max(5000, Math.min(120000, Number(e.controller.companionHubWaitMs) || 5000))
+    if (!prev || prev.at < at) {
+      companionHubFaults[k] = { name:name, at:at, until:at+wait }
+      if (now-at < 15000) {
+        companionHubEvent({kind:'bodyFault', name:name, faultAt:at, wait:wait})
+        companionHubTry(() => companionHubResetStroll(e, Math.ceil(wait/50)))
+      }
+    }
+    let h = companionHubFaults[k]
+    if (h.until > now && (!holds[k] || (holds[k].until && holds[k].until < h.until))) holds[k] = h
+  }))
+  Object.keys(companionHubFaults).forEach(k => { if (now-companionHubFaults[k].at > 180000) delete companionHubFaults[k] })
+}
 function companionHubWorkHeld(name) {
   let h = companionHubHolds['#' + String(name || '').toLowerCase()]
   return h && (!h.until || Number(h.until) > Date.now())
@@ -13366,6 +13390,7 @@ function companionHubWorkHeld(name) {
 function companionHubReadStops(server, rows) {
   let holds = {}
   rows.forEach(r => { if (r && r.name && (!Number(r.until) || Number(r.until)>Date.now())) holds['#'+String(r.name).toLowerCase()] = r })
+  companionHubTry(() => companionHubReadFaults(server, holds))
   companionHubHolds = holds
   Object.keys(companionHubStopped).forEach(k => { if (!holds[k]) delete companionHubStopped[k] })
   Object.keys(holds).forEach(k => {
@@ -13392,7 +13417,12 @@ function companionHubReadStops(server, rows) {
     companionHubAlongDigs = companionHubAlongDigs.filter(keep)
     companionHubHunts = companionHubHunts.filter(keep)
     delete companionHubGrabs[n]
-    if (e) companionHubTry(() => e.controller.cancelUserTask())
+    if (e && (!companionHubFaults[k] || companionHubFaults[k].at != Number(r.at))) {
+      companionHubTry(() => e.controller.cancelUserTask())
+      companionHubTry(() => e.controller.getBaritone().getPathingBehavior().forceCancel())
+      companionHubTry(() => e.controller.getBaritone().getInputOverrideHandler().clearAllKeys())
+      companionHubTry(() => companionHubResetStroll(e, 100))
+    }
     companionHubStopped[k] = { at:Number(r.at), e:e }
   })
 }

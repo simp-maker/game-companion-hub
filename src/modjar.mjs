@@ -2,7 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fixWater } from "../patches/playerengine-1.4.0-water/build.mjs";
 import { fixSnow } from "../patches/playerengine-1.4.0-snow/build.mjs";
-const kitBuilders = new Map([["playerengine-1.4.0-water", fixWater], ["playerengine-1.4.0-snow", fixSnow]]);
+import { fixFood } from "../patches/playerengine-1.4.0-food/build.mjs";
+import { fixGuard } from "../patches/playerengine-1.4.0-guard/build.mjs";
+const kitBuilders = new Map([["playerengine-1.4.0-water", fixWater], ["playerengine-1.4.0-snow", fixSnow], ["playerengine-1.4.0-food", fixFood], ["playerengine-1.4.0-guard", fixGuard]]);
 import zlib from "node:zlib";
 import crypto from "node:crypto";
 
@@ -207,6 +209,8 @@ export function createPatchCheck() {
     const servercore = servercoreStatus(dir), recommended = [], optional = [];
     if (mods.snowRealMagic && states["playerengine-1.4.0-snow"] === "original") recommended.push("playerengine-1.4.0-snow");
     if (states["playerengine-1.4.0-water"] === "original") recommended.push("playerengine-1.4.0-water");
+    if (states["playerengine-1.4.0-food"] === "original") recommended.push("playerengine-1.4.0-food");
+    if (states["playerengine-1.4.0-guard"] === "original") recommended.push("playerengine-1.4.0-guard");
     if (mods.bodyMod && mods.servercore && !servercore.ok && servercore.fixable) recommended.push("servercore");
     if (states["playerengine-1.4.0-bobber"] === "original") optional.push("playerengine-1.4.0-bobber");
     const statuses = Object.fromEntries(kits.map(k => [k.id, states[k.id] || "none"]));

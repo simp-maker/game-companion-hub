@@ -1,0 +1,15 @@
+{
+  "id": "playerengine-1.4.0-food",
+  "title": "PlayerEngine 1.4.0 음식 블록 우클릭 충돌 방지",
+  "about": "동료가 오렌지처럼 먹을 수 있는 블록 아이템으로 우클릭할 때 발생하는 강제 종료를 막아요. 몸 모드의 해당 아이템 직접 배치도 건너뛰어요.",
+  "mod": "PlayerEngine",
+  "version": "1.4.0",
+  "jar": "^playerengine-forge-1\\.20\\.1-1\\.4\\.0\\.jar$",
+  "entries": [
+    {
+      "name": "com/player2/playerengine/automaton/api/entity/LivingEntityInteractionManager.class",
+      "orig": "f782dbbfc16ee4620c376ed87e2773bce6d41c0ba70d8ee198a1c70a72237cc5",
+      "patched": "612bf0c89c837eccb34071418f1a08d08e9bba3f7757bfbf66b61b63f491a3d7"
+    }
+  ]
+}

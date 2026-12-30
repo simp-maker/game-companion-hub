@@ -1114,7 +1114,15 @@ export class Engine {
       const msg = "작업을 제어할 동료의 이름을 확인해 주세요.";
       this.systemChat("§7[허브] "+msg+"§r"); this.notice("warn",msg); return;
     }
-    const affected = pause ? targets : targets.filter(c=>mb.workHeld(c.name));
+    const cooling = c => {
+      const r = mb.workHeld(c.name)?.recovery;
+      return r && !r.water;
+    };
+    const affected = pause ? targets : targets.filter(c=>mb.workHeld(c.name) && !cooling(c));
+    if (!pause && !affected.length && targets.some(cooling)) {
+      this.systemChat("§7[허브] 몸 모드에서 행동을 초기화하고 있어요. 잠시 뒤 자동으로 풀려요.§r");
+      return;
+    }
     for (const c of affected) {
       if (pause) mb.holdWork(c.name);
       else mb.releaseWork(c.name);
@@ -1858,6 +1866,10 @@ export class Engine {
     if (ev.kind==="warehouse") return this.warehouseReport(ev);
     if (ev.kind === "give" && !ev.name) ev = {...ev,name:ev.from};
     const brain = this.modBrain, actor = String(ev.name || "").toLowerCase();
+    if (ev.kind === "bodyFault") {
+      brain?.recoverBody?.(ev.name, Number(ev.faultAt), Number(ev.wait));
+      return;
+    }
     const hand = brain?.hands?.get(actor);
     if (ev.op && brain?.closedOps?.has(actor+"|"+ev.op) && !/^(ready|lost|stalled)$/.test(ev.state)) return;
     if (ev.kind === "dispatchFailed") {
@@ -2728,7 +2740,23 @@ export class Engine {
     if (ev.kind === "dryOut") {
       const t = `${ev.name}: ${ev.why === "lava" ? "용암에 빠져서" : ev.why === "drown" ? "물속에서 숨이 차서" : ev.why === "stuck" ? "물속에서 멈춰 있어서" : ev.why === "under" ? "물속에서 못 나오고 있어서 (게임 멈춤 방지)" : ev.why === "unstuck" ? "물에서 헤매고 있어서 (게임 멈춤 방지)" : "물속에서 게임에 들어와서"} ${ev.why === "lava" ? "안전한 땅으로" : ev.dry === false ? "물 위로" : "마른 땅으로"} 옮김 (${(ev.from || []).join(", ")} → ${(ev.to || []).map((n) => Math.floor(n)).join(", ")})${ev.pause ? " · 자꾸 다시 들어가서 3분 동안은 그냥 둠" : ""}`;
       if (ev.why === "lava") { this.add({ kind: "event", type: "note", text: t }); this.hubNote(ev.name, `(lava) You were standing in lava; the hub pulled you out onto safe ground and put the fire out. Stay away from lava.`, 30_000); }
-      else if (ev.why === "drown") { this.add({ kind: "event", type: "note", text: t }); this.hubNote(ev.name, `(drowning) You were running out of air under water; the hub pulled you up${ev.dry === false ? " to the surface" : " onto dry land"}. Do not dive for things - the hub pulls dropped items out of the water for you.`, 30_000); }
+      else if (ev.why === "drown") {
+        // Keep rescue unconditional. A guard on hubNote only protects the job,
+        // it does not throttle speech. Group repeated rescues by save and body.
+        const key = JSON.stringify([this.cfg.world, this.stateRaw?.dimension, actor]);
+        const now = Date.now(), rec = (this.rescues ||= new Map()).get(key) || { times:[], spoken:0 };
+        rec.times = rec.times.filter(at => now-at < 90000);
+        rec.times.push(now);
+        this.rescues.set(key, rec);
+        this.noteOnce(key+"|drown", t, 60000);
+        if (rec.times.length >= 3) {
+          rec.times = [];
+          brain?.recoverBody?.(ev.name, now, 20000, true);
+        } else if (!rec.spoken || now-rec.spoken >= 180000) {
+          rec.spoken = now;
+          this.hubNote(ev.name, `(drowning) You were running out of air under water; the hub pulled you up${ev.dry === false ? " to the surface" : " onto dry land"}. Do not dive for things - the hub pulls dropped items out of the water for you.`, 30_000);
+        }
+      }
       else if ((ev.why === "under" || ev.why === "unstuck") && ev.again) {
         // v0.42: pulled out three times in 90 s - what it is doing keeps taking it under water (a goto to a spot in the
         // sea, clay on a river bed …): stop that job instead of letting it walk back in

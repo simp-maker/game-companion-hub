@@ -642,7 +642,7 @@ function workGuardHtml() {
   const g = S.status.workGuard;
   if (!g) return "";
   const quiet = g.quiet ? '<div class="strip need"><span class="grow">게임 상태가 30초 넘게 오지 않아 새 작업을 보류했어요.<small>일시정지나 로딩 중이면 기다려 주세요. 게임이 응답하면 자동으로 다시 확인해요.</small></span><button type="button" class="btn small" data-act="workPause">모두 긴급정지</button></div>' : "";
-  return quiet + g.held.map(h => `<div class="strip need"><span class="grow"><b>${esc(h.name)}</b> · ${esc(h.why)}<small>${h.manual ? "직접 재개할 때까지 정지" : new Date(h.until).toLocaleTimeString("ko-KR",{hour:"2-digit",minute:"2-digit"})+"까지 정지"} · 중단한 일은 다시 부탁해 주세요.</small></span><button type="button" class="btn small" data-act="workResume" data-name="${esc(h.name)}">재개</button></div>`).join("");
+  return quiet + g.held.map(h => `<div class="strip need"><span class="grow"><b>${esc(h.name)}</b> · ${esc(h.why)}<small>${h.recovery ? new Date(h.until).toLocaleTimeString("ko-KR")+"에 자동 해제 · 실패한 작업은 잠시 건너뛰어요." : (h.manual ? "직접 재개할 때까지 정지" : new Date(h.until).toLocaleTimeString("ko-KR",{hour:"2-digit",minute:"2-digit"})+"까지 정지")+" · 중단한 일은 다시 부탁해 주세요."}</small></span>${h.recovery && !h.recovery.water ? "" : `<button type="button" class="btn small" data-act="workResume" data-name="${esc(h.name)}">재개</button>`}</div>`).join("");
 }
 async function workControl(pause, name = "") {
   try {
@@ -2531,6 +2531,8 @@ function instancesCard() {
       const recommended = i.recommended?.includes(k.id);
       const hint = k.id === "playerengine-1.4.0-water" ? "상자 열기와 저장 후 종료가 멈추는 문제를 예방해요. 팩 재설치 후 다시 확인하세요."
         : k.id === "playerengine-1.4.0-snow" ? "Snow! Real Magic! 사용 팩 권장 · 동료가 눈 덮인 블록의 도구를 고를 때 강제 종료되는 문제를 막아요."
+        : k.id === "playerengine-1.4.0-food" ? "동료가 오렌지 등 먹을 수 있는 블록을 우클릭할 때 강제 종료를 막아요. 몸 모드가 이 아이템을 직접 놓는 동작도 건너뛰어요."
+        : k.id === "playerengine-1.4.0-guard" ? k.about
         : k.id === "playerengine-1.4.0-bobber" ? "선택 · 허브 낚시에는 필요 없어요" : "선택 · 모드 수정";
       return `<div class="lrow flat"><span class="l-t"><b title="${esc(k.about || "")}">${esc(k.title)}</b><small>${esc(hint)}</small></span><span class="tag ${recommended ? "warn" : cls}">${recommended ? "권장" : esc(word)}</span>${btn}</div>`;
     }).join("");
@@ -3685,6 +3687,8 @@ const pageNames = () => Object.fromEntries([...navGroups().flatMap((g) => g[1]),
 const patchNames = {
   "playerengine-1.4.0-snow": "눈 블록 충돌 방지",
   "playerengine-1.4.0-water": "동료 물 탈출 멈춤 방지",
+  "playerengine-1.4.0-food": "음식 블록 우클릭 충돌 방지",
+  "playerengine-1.4.0-guard": "동료 행동 오류 자동 복구",
   "playerengine-1.4.0-bobber": "낚시찌 등록 패치",
   servercore: "ServerCore 거리 제한 해제",
 };

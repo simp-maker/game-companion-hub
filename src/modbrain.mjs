@@ -1837,13 +1837,44 @@ export class ModBrain {
     return this.store.characters.filter(c=>c.embodied && c.enabled!==false && this.workHeld(c.name))
       .map(c=>({name:c.name,...this.workHeld(c.name)}));
   }
-  holdWork(name, why = "") {
+  recoverBody(name, at, wait, water = false) {
+    const me = String(name || "").toLowerCase(), now = Date.now();
+    const c = this.store.characters.find(c => c.enabled!==false && c.embodied && c.name.toLowerCase()===me);
+    if (!c || this.isDismissed(me) || !Number.isFinite(at) || at > now+1000 || now-at>30000) return;
+    const old = this.store.saveMeta?.[this.store.config.world]?.workHolds?.[me];
+    if (old?.manual || old?.at>=at || (old?.until>now && (!old.recovery || water))) return;
+    // Keep the failed action out of autonomous replanning, even if a quantity changes.
+    const hand = this.hands.get(me);
+    const cmd = String(hand?.recoveryCommand || this.currentJob(me) || hand?.kind || "").split(";")[0].trim();
+    // A late receipt from a canceled job must not start its next step. Keep
+    // construction receipts so unfinished buildings can still be recovered.
+    if (hand && !/^(build|blocks|stairs|flatten|smelt)$/.test(hand.kind)) this.retireWork(me,hand.id);
+    const failed = (old?.recovery?.failed || []).filter(f=>f.until>now);
+    if (cmd && !/^stop\b/i.test(cmd)) failed.push({key:this.recoveryKey(me,cmd),until:now+300000});
+    const until = Math.max(now+5000, at+Math.max(5000,Math.min(Number(wait)||5000,120000)),old?.until || 0);
+    const why = (water ? "반복 구조로 작업 초기화" : "몸 모드 오류로 행동 초기화") + (cmd ? " · "+cmd.slice(0,64) : "");
+    this.holdWork(c.name, why, { at, until, failed:failed.slice(-6), water });
+    this.engine.log("hub", c.name+" · "+why+" · "+Math.ceil((until-now)/1000)+"s");
+  }
+  recoveryKey(me, cmd) {
+    const line = String(cmd || "").replace(/^@/,"").toLowerCase().trim().replace(/\s+/g," ");
+    const chest = parseChestCommand(line);
+    if (chest && !chest.at && chest.items.length===1) return chest.mode+" "+chest.items[0][0];
+    return this.workKey(me,line) || line;
+  }
+  recoveringTask(me, cmd) {
+    const recent = this.store.saveMeta?.[this.store.config.world]?.workHolds?.[me]?.recovery;
+    if (!recent?.failed?.length || !cmd) return false;
+    return String(cmd).split(";").some(part=>recent.failed.some(f=>f.until>Date.now() && f.key===this.recoveryKey(me,part)));
+  }
+  holdWork(name, why = "", recovery = null) {
     const me = name.toLowerCase(), now = Date.now(), world = this.store.config.world;
     const meta = (this.store.saveMeta ||= {})[world] ||= {game:"minecraft"};
     const holds = meta.workHolds ||= {}, old = holds[me];
-    if (old?.manual || (why && old?.until>now)) return;
-    const manual = !why || Boolean(old && now-old.at<1800000);
-    const record = {at:now, manual, until:manual ? 0 : now+300000, why:why || "직접 정지"};
+    if (old?.manual || (!recovery && why && old?.until>now)) return;
+    const manual = !why || Boolean(!recovery && old && !old.recovery && now-old.at<1800000);
+    const record = recovery ? {at:recovery.at, manual:false, until:recovery.until, why, recovery}
+      : {at:now, manual, until:manual ? 0 : now+300000, why:why || "직접 정지"};
     Object.defineProperty(holds,me,{value:record,writable:true,enumerable:true,configurable:true});
     // Invalidate drafts and pending retries before sending the one stop. Keep world
     // memory, unfinished works and the mod's own entity and inventory intact.
@@ -1862,8 +1893,8 @@ export class ModBrain {
     }
     const waiting = this.engine.arrivals?.jobs;
     for (const n of Object.keys(waiting || {})) if (n.toLowerCase()===me) delete waiting[n];
-    if (!dismissed && !this.engine.workLinkQuiet) this.engine.pushOp({op:"cmd",name,line:"stop",started:-1,workStop:now});
-    const text = name+" · "+record.why+" · "+(manual?"작업 정지":"5분간 작업 정지")+" (!재개 "+name+")";
+    if (!dismissed && !this.engine.workLinkQuiet && (!recovery || recovery.water)) this.engine.pushOp({op:"cmd",name,line:"stop",started:-1,workStop:now});
+    const text = name+" · "+record.why+" · "+(recovery ? Math.ceil((record.until-now)/1000)+"초 뒤 자동 해제" : (manual?"작업 정지":"5분간 작업 정지")+" (!재개 "+name+")");
     this.engine.add({kind:"event",type:"note",text});
     this.engine.systemChat?.("§6[허브] "+text+"§r");
     this.engine.writeCfg?.();
@@ -1887,6 +1918,11 @@ export class ModBrain {
     (this.blockedWork ||= new Map()).set(me,{cmd:command.trim().toLowerCase(),dim:b.dim,at:Date.now(),inv:JSON.stringify(b.inv||{})});
   }
   adoptSteps(me, answer, source, opts = {}) {
+    if (source!=="player" && this.recoveringTask(me,answer.command)) {
+      answer.command=""; answer.message=""; delete answer.steps;
+      this.steps.delete(me);
+      return;
+    }
     if (source!=="player" && !opts.keepList && !answer.later && !this.company(me) && !this.match?.inMatch(me) &&
         this.engine.packProfile?.()?.id==="sunlit") {
       const cmd=String(answer.command||"").trim();
@@ -2277,6 +2313,11 @@ export class ModBrain {
    * Works on a ";" chain; what is left goes to the mod. Returns the answer with its command rewritten.
    */
   hubCommands(name, answer, exploreGroup = null, source = "player") {
+    if (source!=="player" && this.recoveringTask(name.toLowerCase(),answer.command)) {
+      answer.command=""; answer.message=""; delete answer.steps;
+      this.steps.delete(name.toLowerCase());
+      return answer;
+    }
     const parts = String(answer.command || "").split(";").map((t) => t.trim()).filter(Boolean);
     if (!parts.length) return answer;
     const mc = this.mc(), keep = [], me = name.toLowerCase();
@@ -2297,8 +2338,14 @@ export class ModBrain {
       p.current ||= parts[0];
       this.steps.set(me, p);
     };
-    const hand = (kind, info) => Object.defineProperty(answer, "__hand", { value: { kind, ...info }, configurable: true, enumerable: false, writable: true });
+    let dispatched;
+    const hand = (kind, info) => {
+      const job = this.hands.get(me);
+      if (info?.id && job?.id===info.id) job.recoveryCommand = dispatched;
+      Object.defineProperty(answer, "__hand", { value: { kind, ...info }, configurable: true, enumerable: false, writable: true });
+    };
     for (let i = 0; i < parts.length && !deliveryFailed; i++) {
+      dispatched = parts[i];
       // Observe a walk separately, including on resume. No later action before arrival.
       if (keep.length && (/^@?goto\b/i.test(parts[i]) || keep.some(s=>/^goto\b/i.test(s)))) {
         later(parts.slice(i));
@@ -6799,6 +6846,9 @@ export class ModBrain {
     const helper = c && !independent(this.modeFor(c));
     const past = rec.last.length ? ` Your last self checks (oldest first, do not go round in circles): ${rec.last.map((r) => `after \`${r.after}\` -> \`${r.next || "rest"}\``).join("; ")}.` : "";
     const following = /^follow\b/i.test(this.jobs.get(me) || "");
+    const recovery = this.store.saveMeta?.[this.store.config.world]?.workHolds?.[me]?.recovery;
+    const avoided = recovery?.failed?.filter(x=>x.until>now).map(x=>x.key.split("|").pop()) || [];
+    const reset = !said && idle && avoided.length ? " Your previous action failed. Choose a different activity, away from " + JSON.stringify(avoided) + ". " : "";
     const opening = said
       ? `YOU SAID IT - a moment ago you told the others "${String(said).slice(0, 200)}", but nothing started it and you are standing still. Do exactly that now: "command" = its first step, "steps" = the rest. If it cannot be done right now (missing tools, too far, already done), "command":"" and "rest":true - and say nothing.`
       : idle
@@ -6806,7 +6856,7 @@ export class ModBrain {
       : `SELF CHECK - ${user} gave you no new orders and your own job just finished: \`${fb.command}\`${fb.result ? ` (${fb.result})` : ""}${fb.partial ? ` - partly: ${fb.partial}` : ""}.`;
     const roaming = this.roams(me);
     const sunlit = this.engine.packProfile?.()?.id === "sunlit";
-    const extra = `${opening} ${sunlit ? "Sunlit Valley priorities: harvest ripe crops, water dry farmland, pick fruit, care for livestock, fish or process produce. Never default to coal or suggest an ore contest. " : ""}${roaming ? "You are playing independently. No follow, follow_grab or edits around the player. " : ""}${this.lavaFishLine(name) ? this.lavaFishLine(name) + " " : ""}Think like a player who has a plan of their own, then act:
+    const extra = `${opening}${reset} ${sunlit ? "Sunlit Valley priorities: harvest ripe crops, water dry farmland, pick fruit, care for livestock, fish or process produce. Never default to coal or suggest an ore contest. " : ""}${roaming ? "You are playing independently. No follow, follow_grab or edits around the player. " : ""}${this.lavaFishLine(name) ? this.lavaFishLine(name) + " " : ""}Think like a player who has a plan of their own, then act:
 1. What did that give you? Look at your pockets (listed above) and at what you are working towards: your personal project and its milestones, or what you set out to do in free time.
 2. What does the next step need? Enough materials -> do the next real step (build, craft, smelt, place, put things into your chest, set up the farm …). Not enough -> gather more, with counts (\`get oak_log 16\`, \`mine iron_ore 8\`${roaming ? "" : `, \`follow_grab …\` while staying near ${user}`}). A milestone that is done now -> "project":{"done":[n]}; the whole project done -> "project":{"finish":true}, and pick a new one that fits you ("project":{"set":…,"parts":[…]}).
 3. "command" = the next step, "steps" = the 2-5 after it, in order.${!helper && mc.freeActivities !== false ? " You can also choose one standalone visit, ask_peer, swap_with, invite_peer, share_snack, join_fishing, revisit or take_break with no steps. Let your character and bonds guide your choice." : ""}
@@ -6833,7 +6883,7 @@ Only when nothing useful is left: "command":"" and "rest":true.${helper ? ` You 
       push = ` Your last three choices were all gathering, and "${project.text}" is no further. Take the next REAL step of it now: start the build with what you have (\`build …\`, it fetches missing blocks from the chests and waits for the rest), craft or place something. If one thing is truly missing, name it, get exactly that and put the real step into "steps" right after it.`;
       this.engine.log("hub", `${name}: three rounds of gathering, project "${project.text.slice(0, 60)}" -> asks for its next real step`);
     }
-    const task = opening + (sunlit ? " Prioritize farming, fruit, livestock and fishing, never default to mining." : "") +
+    const task = opening + reset + (sunlit ? " Prioritize farming, fruit, livestock and fishing, never default to mining." : "") +
       (roaming ? " Work independently, no following or editing around the player." : "") + past +
       (said ? "" : " Pick a useful short activity matching your personality and current goals, with optional steps. Rest if appropriate. Choose consult to start or finish a project, or to spend time with friends.") +
       (continuation ? ' Only continue this project. You may return "project":{"done":[n]} for an intermediate milestone proven complete by this result.' : "");
@@ -6860,6 +6910,7 @@ Only when nothing useful is left: "command":"" and "rest":true.${helper ? ` You 
     if (!one || typeof one !== "object") return null;
     const a = worker ? this.workAnswer(one) : tidy(one);
     if (said || this.justSpoke(name)) a.message = "";
+    else if (a.message) a.message = this.routineLine(name, a.message, "work");
     if (worker && continuation && Array.isArray(one.project?.done)) a.project = {done: one.project.done};
     if (project!==this.store.life?.()?.projects?.[me]) delete a.project;
     if (!a.command && !one.rest && a.steps?.length) a.command = a.steps.shift();
@@ -7518,7 +7569,7 @@ Only when nothing useful is left: "command":"" and "rest":true.${helper ? ` You 
   sunTurn(c,answer) {
     if (!c || this.engine.packProfile?.()?.id!=="sunlit" || !(independent(this.modeFor(c)) || this.orderOf(c.name)?.kind==="free") || !this.isFree(c) || answer.later || answer.speechOnly) return false;
     const selection={}, cmd=sunChoice(this,c.name,selection);
-    if (!cmd) return false;
+    if (!cmd || this.recoveringTask(c.name.toLowerCase(),cmd)) return false;
     clearPersonalPlans(answer);
     delete answer.order; delete answer.steps;
     answer.message=""; answer.command=cmd;
@@ -7581,7 +7632,9 @@ Only when nothing useful is left: "command":"" and "rest":true.${helper ? ` You 
       if (busyTalk || this.fixingNow?.has(me) || now-(this.lastReq.get(me)?.at||0)<(owed?4000:8000)) continue;
       // v0.109.0: 180 s and 60 s after a free-time round before (12-24 21:29-21:30:47 two stood about for 105 / 126 s)
       const wait=owed ? 25000 : 90000;
-      const nudge=now-rec.at>=need && now-(this.idleAt.get(me)||0)>=wait && (owed || now-(this.engine.lastFreeAt||0)>=30000) && !this.deaf?.get(me)?.stage;
+      const recovery = this.store.saveMeta?.[this.store.config.world]?.workHolds?.[me]?.recovery;
+      const recovered = idle && !job && recovery && now>=recovery.until && now-recovery.until<120000 && (this.idleAt.get(me)||0)<recovery.until;
+      const nudge=(recovered || (now-rec.at>=need && now-(this.idleAt.get(me)||0)>=wait && (owed || now-(this.engine.lastFreeAt||0)>=30000))) && !this.deaf?.get(me)?.stage;
       // A fresh survey can start work without waking the model or waiting for its chat cooldown.
       const farmReady=now-rec.at>=8000 && now-(this.idlePending?.get(me)?.at||0)>=30000 &&
         now-(this.jobAt.get(me)||0)>=8000 && now-(cur.at||0)<15000;
@@ -7599,11 +7652,11 @@ Only when nothing useful is left: "command":"" and "rest":true.${helper ? ` You 
         }
       }
       if (!nudge) continue;
-      if (!owed && idle && this.finishIdle(c)) { this.idleAt.set(me, now); rec.at = now; out.push(c.name); continue; }   // v0.171.0
+      if (!recovered && !owed && idle && this.finishIdle(c)) { this.idleAt.set(me, now); rec.at = now; out.push(c.name); continue; }   // v0.171.0
       const sc = this.selfChecks?.get(me);
       if (sc && (now - sc.at < (owed ? 15_000 : 40_000) || sc.hour.filter((t) => now - t < 3_600_000).length >= Math.max(1, Number(mc.selfCheckPerHour ?? 20) || 20))) continue;
       this.idleAt.set(me, now);
-      const idleFor = now - rec.at;
+      const idleFor = Math.max(1,now - rec.at);
       if (owed) owed.tries++;
       (this.idlePending ||= new Map()).set(me, { at: now, idle: idleFor, job, said: owed?.said || "", owed: Boolean(owed) });
       rec.at = now;
@@ -8357,6 +8410,24 @@ Only when nothing useful is left: "command":"" and "rest":true.${helper ? ` You 
     if (this.nameLines.length > 12) this.nameLines.shift();
     return out;
   }
+  // Only unsolicited job updates and reactions to background events pass here.
+  // Commands and replies to a player have their own path.
+  routineLine(name, message, kind) {
+    const me = name.toLowerCase(), now = Date.now();
+    const raw = String(message || "").replace(/\s+/g," ").trim();
+    if (!raw) return "";
+    const line = raw.match(/^.*?[.!?…。！？]+["'’”]*(?=\s|$)/u)?.[0] || raw;
+    if (line.length > 155) return "";
+    const key = s => String(s).toLowerCase().replace(/\[bl:\w+\]/g,"").replace(/[^\p{L}\p{N}]/gu,"");
+    const curr = key(line);
+    const prev = (this.routineAt ||= new Map()).get(me+"|"+kind);
+    if (prev && now-prev.at < (kind==="work" ? 150000 : 15000)) return "";
+    const recent = (this.engine.session?.entries || []).slice(-120);
+    if (curr.length >= 8 && (recent.some(e=>e.kind==="line" && e.who?.toLowerCase()===me &&
+        now-e.t<300000 && key(e.text).startsWith(curr)) || (prev?.key===curr && now-prev.at<300000))) return "";
+    this.routineAt.set(me+"|"+kind,{key:curr,at:now});
+    return line;
+  }
   // Speech and gestures never enter the job/standing-order pipeline.
   speech(name, message, usage) {
     let gesture = "";
@@ -8388,7 +8459,9 @@ Only when nothing useful is left: "command":"" and "rest":true.${helper ? ` You 
     const recent = (this.engine.session?.entries || []).slice(-40)
       .filter(e => e.kind === "line" || e.kind === "user").slice(-6)
       .map(e => [e.who || user, String(e.text || "").slice(0, 200)]);
+    const recovering = this.store.saveMeta?.[cfg.world]?.workHolds?.[me]?.recovery;
     const state = {
+      avoidAfterReset: recovering?.failed?.filter(f=>f.until>Date.now()).map(f=>f.key),
       mode: this.modeFor(c), roaming: this.roams(me), peers,
       mood: mc.idleQuirks !== false ? this.vibeText(name) : undefined,
       bonds: Object.fromEntries(Object.entries(life.bonds?.[me] || {}).map(([k,v]) => [k, bondText(v)])),
@@ -9406,7 +9479,8 @@ Choose a different, safe way to finish this same job. Include the retry and rema
           ? this.call(this.reactionPrompt(character, name, event), body, "worker")
           : this.call(this.prepare(messages, character, { extra: extras.join("\n") }), body));
         if (!reply) return quietTurn();
-        return this.speech(name, extractJson(tidyText(reply.text))?.message, reply.usage);
+        const msg = extractJson(tidyText(reply.text))?.message;
+        return this.speech(name, this.routineLine(name,msg,"event"), reply.usage);
       } catch { return quietTurn(); }
     }
     const epoch=this.teamEpoch, soloGroup=[character || {name}];
