@@ -1,0 +1,11 @@
+{
+  "display_name": "게임 컴패니언 허브 연결",
+  "loading_order": 120,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "Companion Hub",
+  "version": "1.0.1",
+  "homePage": ""
+}

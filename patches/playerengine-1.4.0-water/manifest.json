@@ -1,0 +1,15 @@
+{
+  "id": "playerengine-1.4.0-water",
+  "title": "PlayerEngine 1.4.0 동료 물 탈출 멈춤 방지",
+  "about": "동료가 물에서 나올 길을 찾을 때 이미 불러온 지형만 확인해 월드가 멈추는 문제를 막아요.",
+  "mod": "PlayerEngine",
+  "version": "1.4.0",
+  "jar": "^playerengine-forge-1\\.20\\.1-1\\.4\\.0\\.jar$",
+  "entries": [
+    {
+      "name": "com/player2/playerengine/tasks/movement/GetOutOfWaterTask$EscapeFromWaterGoal.class",
+      "orig": "ce713542d7b5ebef021775cb0297f2758d4339b9ba4baa752aa05123f828e815",
+      "patched": "3f7fef5a3006e476a4e9050fe7cfdef07df7e1d983a12592fc41c243ef4e8154"
+    }
+  ]
+}

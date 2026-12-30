@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<script>try{var t=localStorage.getItem("hub-theme")||"system";var d=document.documentElement;d.dataset.theme=t==="system"?(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):t;d.dataset.accent=localStorage.getItem("hub-accent")||"leaf";d.dataset.tone=localStorage.getItem("hub-tone")||"plain";d.dataset.size=localStorage.getItem("hub-size")||"normal";d.dataset.contrast=localStorage.getItem("hub-contrast")||"normal";if(d.dataset.accent==="own")d.style.cssText=JSON.parse(localStorage.getItem("hub-ownvars"))[d.dataset.theme]}catch(e){}</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>게임 컴패니언 허브</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Cpath d='M3 3h28v23H18l-7 6v-6H3z' fill='%23e2a33c' stroke='%23e2a33c' stroke-width='3' stroke-linejoin='round'/%3E%3Cpath d='M9 11h5v7H9zM20 11h5v7h-5z' fill='%231d1303'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="shell">
+  <nav class="side" id="side" aria-label="메뉴"></nav>
+  <nav id="setnav" class="setnav" aria-label="설정 목록" hidden></nav>
+  <main id="main"><div class="boot" role="status"><span class="logo big" aria-hidden="true"><svg viewBox="0 0 34 34"><path d="M3 3h28v23H18l-7 6v-6H3z" fill="currentColor" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><path d="M9 11h5v7H9zM20 11h5v7h-5z" fill="#1d1303"/></svg></span>허브를 여는 중이에요</div></main>
+</div>
+<div id="worldBar" class="world-bar" role="alert" hidden></div>
+<div id="modal" class="modal" hidden></div>
+<div id="toasts" class="toasts" role="status"></div>
+<script src="/watch.js"></script>
+<script src="/story.js"></script>
+<script src="/memlink.js"></script>
+<script src="/convolink.js"></script>
+<script src="/film.js"></script>
+<script src="/sims.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
