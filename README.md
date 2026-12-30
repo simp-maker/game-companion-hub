@@ -20,7 +20,7 @@ AI 캐릭터 친구들과 마인크래프트를 같이 하는 허브예요. 친�
 ## 설치
 
 ```
-git clone <이 저장소 주소>
+git clone https://github.com/simp-maker/game-companion-hub
 ```
 
 1. 받은 폴더의 `start.bat`을 더블클릭해요. 검은 창과 브라우저(`http://127.0.0.1:4317`)가 열려요. 검은 창을 닫으면 허브가 꺼져요.
