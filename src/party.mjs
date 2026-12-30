@@ -8,7 +8,7 @@ const isFilm = (x) => x?.what === "film", named = (x) => x && typeof x === "obje
 export function gameOf(name) {
   if (name && typeof name === "object") { if (isFilm(name)) return { mode: "general", edition: 0 }; name = name.game; }
   const t = low(name);
-  if (/마인크래프트|마크|minecraft|선릿|sunlit/.test(t)) return { mode: "minecraft", edition: 0 };
+  if (/마인크래프트|(?:^|[^가-힣])마크(?=$|[^가-힣])|minecraft|선릿|sunlit/i.test(t)) return { mode: "minecraft", edition: 0 };
   if (/좀보이드|zomboid/.test(t)) return { mode: "zomboid", edition: 0 };
   if (/심즈|\bsims\b/.test(t)) return { mode: "sims", edition: /4/.test(t) ? 4 : /3/.test(t) ? 3 : 0 };
   if (/발더스|baldur|디스코|disco elysium/.test(t)) return { mode: "general", edition: 0 };
@@ -26,7 +26,7 @@ export class Party {
   get engine() { return this.link.engine; }
   get world() { return this.store.config.world; }
   /** The conversations the saves trade memories with. Without one Marinara is never asked. */
-  linked() { return [...new Set([this.c.chat, ...Object.values(this.store.saveMeta).map((m) => m?.marinaraChat)].filter(Boolean))]; }
+  linked() { return [...new Set([this.c.chat, ...this.store.saves().map(({name}) => this.store.saveMeta[name]?.marinaraChat)].filter(Boolean))]; }
   busy() { return Boolean(this.c.party || this.c.ask || this.linked().length); }
   isDone(id) { return (this.c.done || []).includes(id); }
   close(id) { this.c.done = [...(this.c.done || []).filter((x) => x !== id), id].slice(-60); if (this.c.ask?.id === id) this.c.ask = null; }
@@ -37,7 +37,7 @@ export class Party {
   // ---------- saves ----------
   edition(name) { return this.store.saveMeta[name]?.sims?.edition === 4 ? 4 : 3; }
   /** Is this a save of that game? A game the hub does not know may be any. */
-  fits(name, game) { return !isFilm(game) && gameOf(game).mode === "minecraft"; }
+  fits(name, game) { return this.store.isMinecraft(name) && !isFilm(game) && gameOf(game).mode === "minecraft"; }
   titled(name, game) { return [name, this.store.saveMeta[name]?.watch?.game].some((x) => low(x) === low(named(game))); }
   /** The saves of that game, the last played first. */
   saves(game) {
@@ -153,6 +153,7 @@ export class Party {
     }
     if (!a || a.id !== body.id) throw new Error("이미 지나간 신청이에요.");
     if (body.action === "askSkip") return this.close(a.id);
+    if (!this.fits(this.world, a)) throw new Error("마인크래프트 신청만 준비할 수 있어요.");
     const who = [...new Set((Array.isArray(body.who) ? body.who : []).map(String))].filter(know), s = this.engine.session;
     if (!who.length) throw new Error("함께할 친구를 한 명은 골라 주세요.");
     if (s && (!this.fits(this.world, a) || !isFilm(a) && body.save !== this.world)) throw new Error("지금 하는 세션이 끝난 뒤에 준비할 수 있어요.");

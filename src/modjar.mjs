@@ -201,7 +201,7 @@ export function applyKit(kit, instanceDir, { revert = false, force = false } = {
       const orig = entryData(e);
       for (const [side, data] of [["orig", orig], ["patched", fixWater(orig)]]) { const f = kitFile(kit, side, k.name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, data); }
     }
-    const data = fs.readFileSync(kitFile(kit, revert ? "orig" : "patched", k.name));
+    const data = revert ? originalClass(kit, st.jar, k) : fs.readFileSync(kitFile(kit, "patched", k.name));
     if (sha(data) !== (revert ? k.orig : k.patched)) throw new Error(`수정 파일이 깨졌어요: ${k.name}`);
     setEntry(e, data);
   }
@@ -233,4 +233,23 @@ export function makeKit(origJar, fixedJar, outDir, manifest) {
   }
   fs.writeFileSync(path.join(outDir, "manifest.json"), JSON.stringify({ ...manifest, entries }, null, 2));
   return entries;
+}
+
+function originalClass(kit, jar, k) {
+  try {
+    const saved = fs.readFileSync(kitFile(kit, "orig", k.name));
+    if (sha(saved) === k.orig) return saved;
+  } catch {}
+  const dir = path.dirname(jar);
+  for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!f.isFile() || !f.name.startsWith(path.basename(jar) + ".bak")) continue;
+    try {
+      const e = readZip(fs.readFileSync(path.join(dir, f.name))).find(x => x.name === k.name);
+      if (e) {
+        const data = entryData(e);
+        if (sha(data) === k.orig) return data;
+      }
+    } catch {} // a different or incomplete backup
+  }
+  throw new Error("원본을 확인할 수 없어 모드를 그대로 뒀어요. 처음 수정을 넣은 허브에서 빼거나, 게임을 끄고 PlayerEngine 1.4.0 원본을 다시 설치해 주세요.");
 }

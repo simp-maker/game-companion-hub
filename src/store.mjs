@@ -607,10 +607,12 @@ export class Store {
     return [...names].filter((n) => n && typeof n === "string");
   }
   saveGame(name) { return this.saveMeta[name]?.game || "minecraft"; }
-  saves() { return this.saveNames().map((name) => ({ name, game: this.saveGame(name), createdAt: this.saveMeta[name]?.createdAt || 0 })).sort((a, b) => a.createdAt - b.createdAt || a.name.localeCompare(b.name)); }
+  isMinecraft(name) { return this.saveGame(name) === "minecraft"; }
+  saves() { return this.saveNames().filter(name => this.isMinecraft(name)).map((name) => ({ name, game: this.saveGame(name), createdAt: this.saveMeta[name]?.createdAt || 0 })).sort((a, b) => a.createdAt - b.createdAt || a.name.localeCompare(b.name)); }
   writeSaveMeta() { this.write("saves.json", this.saveMeta); }
   /** Make `name` the current save (and its game the current game). */
   useSave(name) {
+    if (!this.isMinecraft(name)) throw new Error("마인크래프트 세이브만 열 수 있어요.");
     this.syncPersona();
     const previous=this.saveMeta[this.config.world];
     if (previous && !previous.cast && ["zomboid","sims"].includes(this.saveGame(name))) {
@@ -639,6 +641,7 @@ export class Store {
     this.onUseSave?.();
   }
   createSave(name, game, opts = {}) {
+    if (game && game !== "minecraft") throw new Error("마인크래프트 세이브만 만들 수 있어요.");
     name = String(name || "").trim().slice(0, 60);
     if (!name) throw new Error("세이브 이름을 적어 주세요.");
     if (this.saveNames().includes(name)) throw new Error(`'${name}' 세이브가 이미 있어요.`);

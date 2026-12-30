@@ -1084,7 +1084,7 @@ function slotSheet(slot, title, emptyText) {
 }
 function renderConn(root=main) {
   const conns = S.config.llm.connections, tts = S.config.tts;
-  root.innerHTML = pageHead("AI 모델", "친구들의 머리가 될 대화 모델과 목소리(음성)를 연결하고 골라요. 모든 게임이 함께 써요.") + `
+  root.innerHTML = pageHead("AI 모델", "친구들의 머리가 될 대화 모델과 목소리(음성)를 연결하고 골라요. 모든 세이브가 함께 써요.") + `
     ${conns.length ? modelRoles() : ""}
     <div class="group-h">대화 모델 연결 <span class="count">${conns.length}개</span></div>
     ${listTools("conn", conns.length)}
@@ -1275,7 +1275,7 @@ function renderSetup() {
     `<div class="group" data-testid="ready-list">${readyRows().map((r) => `<button class="lrow" data-act="goTab" data-tab="${r.go}">${stateIc(r.state)}<span class="l-t"><b>${esc(r.title)}</b><small>${esc(r.sub)}</small></span><span class="l-chev"></span></button>`).join("")}</div>` +
     (mc ? `<div class="group-h">읽고 있는 게임${cur ? ` <span class="count">${esc(cur.name)}</span>` : ""}</div>
       ${cur ? `<p class="group-f" style="margin-bottom:8px">${esc(verLine(cur))}</p>${compatHtml(cur)}` : `<div class="group"><div class="lrow">${stateIc("warn")}<span class="l-t"><b>아직 정해지지 않았어요</b><small>게임을 한 번 켜면 가장 최근에 켠 게임을 자동으로 읽어요. 직접 고르려면 '게임 연결'에서요.</small></span></div></div>`}
-      ${others.length ? `<div class="group-h">찾은 다른 게임 <span class="count">${others.length}개</span></div>
+      ${others.length ? `<div class="group-h">다른 마인크래프트 설치 폴더 <span class="count">${others.length}개</span></div>
         <div class="group">${[...others].sort((x, y) => natCmp(x.name, y.name)).map((g) => `<details class="lrow-fold"><summary class="lrow">${stateIc(g.level)}<span class="l-t"><b>${esc(g.name)}</b><small>${esc(verLine(g))}</small></span><span class="tag ${g.level === "ok" ? "ok" : g.level === "bad" ? "bad" : "warn"}">${LEVEL_WORD[g.level]}</span><span class="l-fold"></span></summary><div style="padding:0 12px 12px">${compatHtml(g)}</div></details>`).join("")}</div>` : ""}
       <section class="card" style="margin-top:22px">${launcherGuide()}</section><div class="group">${goRow("게임 폴더 직접 추가", "찾는 게임이 목록에 없을 때", "game")}</div>` : "") +
     `<div class="group-h">이 PC</div>
@@ -1633,7 +1633,7 @@ function memorySection() {
 }
 
 const SEC_INFO = {
-  game: "지금 고른 게임 종류에 맞는 상황 설명이에요. 게임 종류는 왼쪽 위 게임 버튼에서 바꿔요.",
+  game: "마인크래프트에서 친구들이 참고할 상황 설명이에요.",
   format: "답변을 JSON으로 받기 위한 규칙이라 항상 보내요. 최대 대사 수, 언어, 감정 태그 안내가 자동으로 들어가요.",
   characters: "참여 중인 캐릭터의 설정이 들어가요. '캐릭터' 메뉴에서 고쳐요.",
   player: "내 소개(페르소나)가 들어가요. 비어 있으면 빠져요. '캐릭터'의 '나'에서 고쳐요.",
@@ -1705,7 +1705,7 @@ function bridgeCards() {
   const mcfg = "config.game.minecraft";
   const chatState = !c.instance ? `<span class="tag">게임 폴더를 못 찾음</span>` : !c.hasKubeJS ? `<span class="tag">이 게임에는 KubeJS 없음</span>` : !c.installed ? `<span class="tag">설치 안 됨</span>` : !c.current ? `<span class="tag warn">업데이트 필요</span>` : c.running && c.stamp && c.running !== c.stamp ? `<span class="tag warn" title="게임이 아직 예전 스크립트로 돌고 있어요">설치됨 · 게임 재시작 필요</span>` : `<span class="tag ok">설치됨</span>`;
   const last = st.lastAt ? `마지막 요청 ${new Date(st.lastAt).toLocaleTimeString("ko-KR")} · ${esc(st.last)}` : "아직 모드에서 온 요청 없음";
-  return sec("게임 연결 스크립트", "모드팩에 이미 있는 KubeJS에 작은 스크립트 파일 세 개를 넣어요. ① 허브 캐릭터의 대사를 마인크래프트 채팅창에 띄우고 ② 내 채팅을 몸이 있는 캐릭터에게 전하고 ③ 5초마다 내 상태(좌표, 바이옴, 체력, 인벤토리, 근처 몹)를 허브에 알려 줘요. ④ 동료의 상태·오류 줄을 채팅창에서 회색으로 짧게 정리해요. 게임 내용은 바꾸지 않아요 (단, 마인크래프트 설정의 '이동과 전투'에서 '나뭇잎에 끼면 치우기'를 켜면 캐릭터가 끼인 나뭇잎 블록만 부숴요). 설치·업데이트·제거한 뒤에는 게임을 다시 켜야 적용돼요.", `
+  return sec("게임 연결 스크립트", "KubeJS에 스크립트 네 개를 넣어요. 채팅을 주고받고 위치, 체력, 소지품 등 게임 상황을 허브에 전해요. 동료가 블록을 캐거나 놓고 물건을 옮길 수 있으니 중요한 월드는 먼저 백업해 주세요. 설치·업데이트·제거한 뒤에는 게임을 다시 켜야 적용돼요.", `
       <div class="row">${chatState}<span class="count grow">${esc(c.instance || "")}</span>
         ${c.installed && c.current ? "" : `<button class="btn small primary" data-act="chatBridge" data-install="1" ${c.hasKubeJS ? "" : "disabled"}>${c.installed ? "업데이트" : "설치"}</button>`}
         ${c.installed ? `<button class="btn small danger" data-act="chatBridge" data-install="">제거</button>` : ""}</div>`) +
@@ -2346,7 +2346,7 @@ function renderCost(root = main) {
 /** What holds for every game and every save (GLOBAL_DIRECTOR in store.mjs). */
 function renderAnswer(root = main) {
   const d = "config.director";
-  root.innerHTML = pageHead("답변 길이와 재시도", "AI의 답이 잘리거나 늦거나 오지 않을 때 고쳐요. 모든 게임과 세이브에 함께 적용돼요.") +
+  root.innerHTML = pageHead("답변 길이와 재시도", "AI의 답이 잘리거나 늦거나 오지 않을 때 고쳐요. 모든 세이브에 적용돼요.") +
     `<div class="group">${numRow("답변 최대 길이 (토큰)", "토큰은 글자 조각이에요. 생각하는 모델은 2000 이상이 좋고, 크면 비용도 커질 수 있어요", `${d}.maxTokens`, 100)}
       ${numRow("기억 정리 최대 길이 (토큰)", "세션이 끝나고 요약을 쓸 때예요", `${d}.summaryMaxTokens`, 300)}
       ${numRow("답을 기다리는 시간 (초)", "이만큼 지나면 실패로 봐요", `${d}.timeoutSec`, 10)}
@@ -2526,7 +2526,6 @@ function instancesCard() {
       ${row("팩 업데이트 뒤 친구가 느려지는 것 막기", "ServerCore의 거리 제한을 저절로 고쳐요", "config.game.minecraft.servercoreFix")}
       ${check("처음 연결한 팩에서 모드 자체 기억과 기분 끄기 (허브가 관리해요)", "config.game.minecraft.modMemoryDefault")}
       ${row("소환을 막는 저장 오류 고치기", "잘못된 고개 방향 값만 백업한 뒤 고쳐요. 정상인 월드는 건드리지 않아요", "config.game.minecraft.p2nRepair")}
-      <p class="hint">낚시찌 패치는 자동으로 설치하지 않아요. 패치를 넣어도 모드 자체 낚시에서 화면 표시 오류가 날 수 있어요.</p>
     </details>`);
 }
 
@@ -3617,7 +3616,7 @@ const lastSet = { set: "rules", hub: "answer" };   // where each of the two open
 const gameTitle = () => filmOn() ? "영화" : S.config.game.mode === "sims" ? `심즈 ${S.status.sims?.edition === 4 ? 4 : 3}` : GAME_SHORT[S.config.game.mode] || "게임";
 const setTitle = (which) => which === "hub" ? "전역 설정" : `${gameTitle()} 설정`;
 function setGroups(which) {
-  if (which === "hub") return [["모든 게임에 적용", [["answer", "답변 길이와 재시도"], ["setup", "설치 · 연결 점검"], ["looks", "테마"]]]];
+  if (which === "hub") return [["모든 세이브에 적용", [["answer", "답변 길이와 재시도"], ["setup", "설치 · 연결 점검"], ["looks", "테마"]]]];
   if (!which) return [...setGroups("set"), ...setGroups("hub")];
   const mode = S.config.game.mode, mc = mode === "minecraft";
   if (filmOn()) return [["같이 보기", [["film", "영화 · 드라마"]]], ["비용", [["cost", "비용과 사용량"]]]];   // v0.147.0

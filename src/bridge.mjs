@@ -14132,7 +14132,7 @@ export function chatStatus(instanceDir) {
     hasKubeJS: fs.existsSync(path.join(kube, "client_scripts")) || kubeJar(instanceDir),
     installed,
     relay: fs.existsSync(relay),
-    current: installed && same(client, CHAT_SCRIPT) && (!fs.existsSync(path.join(kube, "server_scripts")) || same(relay, RELAY_SCRIPT)) && same(path.join(kube, "startup_scripts", TIDY_NAME), TIDY_SCRIPT) && same(path.join(kube, "startup_scripts", WEAR_NAME), WEAR_SCRIPT),
+    current: installed && same(client, CHAT_SCRIPT) && same(relay, RELAY_SCRIPT) && same(path.join(kube, "startup_scripts", TIDY_NAME), TIDY_SCRIPT) && same(path.join(kube, "startup_scripts", WEAR_NAME), WEAR_SCRIPT),
     // v0.35.2: the script the running game reports (state file of the last 30 s): "" = no game running / too old to say
     running: runningStamp(instanceDir),
     stamp: RELAY_STAMP,
@@ -14152,13 +14152,11 @@ export function installChat(instanceDir) {
   if (!st.instance) throw new Error("게임 폴더를 찾지 못했어요. '읽을 게임'을 먼저 골라 주세요.");
   if (!st.hasKubeJS) throw new Error("이 게임(인스턴스)에는 KubeJS 모드가 없어서 이 방법을 쓸 수 없어요.");
   const kube = path.join(instanceDir, "kubejs");
-  if (!fs.existsSync(path.join(kube, "client_scripts"))) for (const d of ["client_scripts", "server_scripts"]) fs.mkdirSync(path.join(kube, d), { recursive: true });
-  fs.writeFileSync(path.join(kube, "client_scripts", SCRIPT_NAME), CHAT_SCRIPT, "utf8");
-  if (fs.existsSync(path.join(kube, "server_scripts"))) fs.writeFileSync(path.join(kube, "server_scripts", RELAY_NAME), RELAY_SCRIPT, "utf8");
-  // v0.44: the chat tidy (a startup script: only there a Forge event can be listened to)
-  fs.mkdirSync(path.join(kube, "startup_scripts"), { recursive: true });
-  fs.writeFileSync(path.join(kube, "startup_scripts", TIDY_NAME), TIDY_SCRIPT, "utf8");
-  fs.writeFileSync(path.join(kube, "startup_scripts", WEAR_NAME), WEAR_SCRIPT, "utf8");   // v0.45
+  for (const [relative, script] of Object.entries(connectionScripts())) {
+    const file = path.join(instanceDir, relative);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, script, "utf8");
+  }
   if (!fs.existsSync(path.join(kube, OUT_NAME))) writeChatLines(instanceDir, []);
   return chatStatus(instanceDir);
 }

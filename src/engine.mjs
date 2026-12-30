@@ -549,13 +549,14 @@ export class Engine {
   }
   /** v0.47.3: the save tied to a Minecraft world ({ key: "<instance>/<world folder>", seed }), else the one it was tied to before (v0.139.0). */
   saveForWorld(w) {
-    const all = Object.entries(this.store.saveMeta);
+    const all = Object.entries(this.store.saveMeta).filter(([name]) => this.store.isMinecraft(name));
     return (all.find(([, m]) => sameWorld(m?.mcWorld, w)) || all.find(([, m]) => worldsOf(m).some((x) => sameWorld(x, w))))?.[0] || "";
   }
   /** v0.139.0: ties a save to a Minecraft world. The world it was tied to is remembered, so its spots come back there. */
   tieWorld(save, w) {
     let old = null;
     for (const m of Object.values(this.store.saveMeta)) {
+      if (m?.game && m.game !== "minecraft") continue;
       if (sameWorld(m?.mcWorld, w)) { if (m === this.store.saveMeta[save]) old = m.mcWorld; delete m.mcWorld; }
       if (m?.mcPast) { if (m === this.store.saveMeta[save]) old ||= m.mcPast.find((x) => sameWorld(x, w)); m.mcPast = m.mcPast.filter((x) => !sameWorld(x, w)); if (!m.mcPast.length) delete m.mcPast; }
     }
@@ -669,7 +670,7 @@ export class Engine {
       const nm = String(name || a.name || "새 세이브").trim().slice(0, 60);
       this.switchSaveLive(() => { this.store.createSave(nm, this.cfg.game.mode, { bondFrom: this.cfg.world }); tie(nm); });
     } else if (action === "pick") {
-      if (!this.store.saveNames().includes(name)) throw new Error("그 세이브가 없어요.");
+      if (!this.store.isMinecraft(name) || !this.store.saveNames().includes(name)) throw new Error("마인크래프트 세이브를 골라 주세요.");
       this.switchSaveLive(() => { this.store.useSave(name); tie(name); });
     } else if (action === "link") {
       tie(this.cfg.world);
@@ -3767,13 +3768,14 @@ export class Engine {
     const dir = path.join(this.store.dir, "sessions");
     return fs.readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => {
       try { return JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")); } catch { return null; }
-    }).filter(Boolean).sort((a, b) => b.startedAt - a.startedAt);
+    }).filter(s => s && this.store.isMinecraft(s.world)).sort((a, b) => b.startedAt - a.startedAt);
   }
 
   readSession(id) {
     if (!/^[\w-]{1,40}$/.test(id)) return null;
     let meta;
     try { meta = JSON.parse(fs.readFileSync(this.metaFile(id), "utf8")); } catch { return null; }
+    if (!this.store.isMinecraft(meta.world)) return null;
     const entries = new Map();
     let raw = "";
     try { raw = fs.readFileSync(this.logFile(id), "utf8"); } catch {}
@@ -3788,6 +3790,7 @@ export class Engine {
   }
 
   deleteSession(id) {
+    if (!this.readSession(id)) return false;
     if (!/^[\w-]{1,40}$/.test(id) || this.session?.id === id) return false;
     fs.rmSync(this.metaFile(id), { force: true });
     fs.rmSync(this.logFile(id), { force: true });
@@ -3932,13 +3935,14 @@ export class Engine {
   }
 
   /** v0.126.0: scenes of all saves that the player's Korean cannot find yet. */
-  unkeyedCount() { return Object.keys(this.store.saveMeta).reduce((n,w)=>n+unkeyed(this.store.memoryByWorld[w]).length,0); }
+  unkeyedCount() { return Object.keys(this.store.saveMeta).filter(w=>this.store.isMinecraft(w)).reduce((n,w)=>n+unkeyed(this.store.memoryByWorld[w]).length,0); }
   /** Korean search words and a weight for all of them, 25 to a call. What is done is saved after each call, so it can stop anywhere. */
   keyOldScenes() {
     return this.keyJob ||= (async()=>{
       const user=this.cfg.userName || "the player", total=this.unkeyedCount();
       let done=0;
       for (const world of Object.keys(this.store.saveMeta)) {
+        if (!this.store.isMinecraft(world)) continue;
         const saveId=this.store.saveMeta[world]?.saveId, all=unkeyed(this.store.memory(world));
         for (let i=0;i<all.length;i+=25) {
           const rows=all.slice(i,i+25).map(({id,what,feeling,place,game})=>({id,what,feeling,place,game}));

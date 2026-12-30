@@ -163,7 +163,7 @@ export function createHub(store) {
   };
   const catalogInfo = () => { try { const c = Catalog.forInstance(engine.instanceDir()); let r = 0; for (const v of c.recipes.values()) r += v.length; return { loaded: c.loaded, items: c.items.size, recipes: r, korean: c.korean }; } catch { return { loaded: false }; } };
   // v0.47.3: game instances and the hub's mod fixes (patches/<id>)
-  const kitRoot = path.join(path.dirname(store.dir), "patches");
+  const kitRoot = path.join(HUB_ROOT, "patches");
   // v0.56.0: every launcher's game folders (CurseForge, vanilla, Prism, Modrinth, ATLauncher, GDLauncher, added by hand)
   const games = () => {
     const mc = store.config.game.minecraft;
@@ -202,7 +202,7 @@ export function createHub(store) {
     goals: store.goals(),
     facts: store.facts(),
     life: store.life(),
-    worlds: Object.keys(store.worlds),
+    worlds: Object.keys(store.worlds).filter(name => store.isMinecraft(name)),
     saves: store.saves(),
     worldInfo: store.worldInfoSets(),
     activeWorldInfo: store.activeWorldInfo(),
@@ -549,7 +549,8 @@ export function createHub(store) {
       // v0.47.3: switching during a session is fine: the session ends (its memory is written into the save it
       // belonged to) and a new one starts in the new save (sessions start by themselves whenever the game runs)
       try {
-        if (action === "switch") { if (!store.saveNames().includes(name)) throw new Error("그 세이브가 없어요."); if (name !== store.config.world) engine.switchSaveByHand(() => store.useSave(name)); }
+        if (["switch", "rename", "delete"].includes(action) && (!store.isMinecraft(name) || !store.saveNames().includes(name))) throw new Error("마인크래프트 세이브를 골라 주세요.");
+        if (action === "switch") { if (name !== store.config.world) engine.switchSaveByHand(() => store.useSave(name)); }
         else if (action === "create") { const nm = String(name || "").trim().slice(0, 60); if (!nm) throw new Error("세이브 이름을 적어 주세요."); if (store.saveNames().includes(nm)) throw new Error(`'${nm}' 세이브가 이미 있어요.`); engine.switchSaveByHand(() => store.createSave(nm, "minecraft", { bondFrom: store.config.world })); }
         else if (action === "kind") engine.film.turn(kind, title, episode);   // v0.148.0: streaming, a game or a film
         else if (action === "rename") store.renameSave(name, to);

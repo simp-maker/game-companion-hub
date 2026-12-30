@@ -14,7 +14,7 @@ const { createHub } = await import("./src/server.mjs");
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const store = new Store(process.env.HUB_DATA || path.join(root, "data"));
-if (store.config.game.mode !== "minecraft") store.switchGame("minecraft", "마인크래프트");
+if (store.config.game.mode !== "minecraft" || !store.isMinecraft(store.config.world)) store.switchGame("minecraft", "마인크래프트");
 const port = Number(process.env.HUB_PORT) || store.config.port || 4317;
 const hub = createHub(store);
 

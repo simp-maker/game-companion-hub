@@ -66,6 +66,9 @@ export class ConvoLink {
     this.error = ""; this.fails = 0; this.waitUntil = 0; this.nextPoll = 0; this.nextLook = 0; this.polls = 0; this.queue = Promise.resolve();
     this.beds = null; this.bedsAt = 0; this.setAway();
     this.party = new Party(this, { look: look && 30_000 });   // v0.112: a game agreed on in Marinara, prepared here
+    for (const key of ["ask", "party", "late", "run"]) {
+      if (this.c[key] && !this.party.fits(store.config.world, this.c[key])) this.c[key] = null;
+    }
     engine.chatBefore = (names) => this.talk(names);
     engine.latePlan = () => { const l = this.c.late; return l && this.party.fits(this.store.config.world, l) ? l : null; };
     engine.late.onCame = (c) => { const l = this.c.late; if (!l?.who[c.id]) return; this.c.came = [...this.c.came, { card: l.id, id: l.who[c.id].id }].slice(-20); delete l.who[c.id]; this.nextPoll = 0; this.save(); };
