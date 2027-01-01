@@ -206,16 +206,18 @@ export function createPatchCheck() {
         }
       } catch { states = Object.fromEntries(matching.map(k => [k.id, "other"])); }
     }
-    const servercore = servercoreStatus(dir), recommended = [], optional = [];
-    if (mods.snowRealMagic && states["playerengine-1.4.0-snow"] === "original") recommended.push("playerengine-1.4.0-snow");
-    if (states["playerengine-1.4.0-water"] === "original") recommended.push("playerengine-1.4.0-water");
-    if (states["playerengine-1.4.0-food"] === "original") recommended.push("playerengine-1.4.0-food");
-    if (states["playerengine-1.4.0-guard"] === "original") recommended.push("playerengine-1.4.0-guard");
-    if (mods.bodyMod && mods.servercore && !servercore.ok && servercore.fixable) recommended.push("servercore");
+    const servercore = servercoreStatus(dir), recommended = recommendedFixes(mods, states, servercore), optional = [];
     if (states["playerengine-1.4.0-bobber"] === "original") optional.push("playerengine-1.4.0-bobber");
     const statuses = Object.fromEntries(kits.map(k => [k.id, states[k.id] || "none"]));
     return { kits: statuses, servercore, recommended, optional };
   };
+}
+// The preview for a fresh PlayerEngine download uses the same rules as installed packs.
+export function recommendedFixes(mods, states, servercore) {
+  const names = mods.snowRealMagic ? ["snow", "water", "food", "guard"] : ["water", "food", "guard"];
+  const ids = names.map(name => "playerengine-1.4.0-" + name).filter(id => states[id] === "original");
+  if (mods.bodyMod && mods.servercore && !servercore.ok && servercore.fixable) ids.push("servercore");
+  return ids;
 }
 /** A game is running in this instance (its log or the game script's state file changed in the last 25 s). */
 export function gameRunningIn(instanceDir) {

@@ -271,6 +271,26 @@ main.enter > * { animation: enter .22s ease-out; }
 .group-f { font-size: 13px; color: var(--dim); margin: 9px 4px 0; line-height: 1.55; }
 .group { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow-sm); overflow: hidden; }
 .group.inst { background: none; box-shadow: inset 0 0 0 1px var(--line); }
+.inst .btn.pack-review { background: #e7e8ea; color: #32353a; }
+.inst .btn.pack-review:hover { background: #d7d9dd; }
+html[data-theme="dark"] .inst .btn.pack-review { background: #40434a; color: #f1f2f4; }
+html[data-theme="dark"] .inst .btn.pack-review:hover { background: #51555c; }
+.inst .inst-bundle { background: var(--accent-soft); }
+.inst .l-t .tag { margin-left: 4px; }
+.inst .lrow.setting-hit { outline-offset: -2px; }
+.pack-fix-toggle { background: transparent; border: 0; color: var(--text); font: inherit; display: flex; align-items: center; flex: 1 1 200px; min-width: 0; text-align: left; gap: 12px; padding: 4px 0; }
+.pack-fix-toggle:hover b { color: var(--accent); }
+.pack-fixes .lgroup-b > .lrow { padding-left: 42px; }
+.pack-fixes .lgroup-b { margin: 0 1px; }
+.pack-fixes .lgroup-b .l-t b { font-size: 13.5px; }
+.strip [data-act="showPackScript"] { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 620px) {
+  .inst .lrow { flex-wrap: wrap; gap: 8px; }
+  .inst .l-t { flex: 1 1 170px; }
+  .inst .btn { margin-left: auto; }
+  .inst select { max-width: 100%; }
+  .pack-fixes .lgroup-b > .lrow { padding-left: 20px; }
+}
 .inst-h { margin-top: 20px; } .sec-head + .inst-h { margin-top: 0; }
 
 /* list rows */
@@ -440,7 +460,31 @@ main.is-play { padding: 0; overflow: hidden; }
 .chip-btn { border: 0; background: none; padding: 0; text-align: left; font-size: 12.5px; } .chip-btn:hover { color: var(--text); } .caret { margin-left: 4px; color: var(--accent); font-weight: 600; }
 .world-bar { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 14px; width: max-content; max-width: calc(100vw - 32px); padding: 10px 12px 10px 18px; border-radius: 14px; background: var(--card, var(--bg)); color: var(--text); border: 2px solid var(--warn); box-shadow: 0 8px 28px rgba(0,0,0,.28); font-size: 13.5px; }
 .world-bar[hidden] { display: none; } .world-bar b { display: block; color: var(--warn); } .world-bar .btn { flex: none; }
-.world-ask { background: var(--sun-soft); box-shadow: none; margin: 0 auto 10px; padding: 16px 18px; }
+#worldAsk { max-height: 55vh; overflow-y: auto; }
+.world-ask { overflow-wrap: anywhere; background: var(--panel); border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--panel)); border-radius: 14px; margin-bottom: 10px; overflow: hidden; }
+.world-heading { padding: 18px 22px 16px; font-size: 13px; color: var(--dim); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
+.world-heading > div b { color: var(--accent); }
+.world-heading h2 { margin: 6px 0; font-size: 18px; line-height: 1.4; letter-spacing: -.5px; color: var(--text); }
+.world-heading p { margin: 0; font-size: 14px; line-height: 1.6; }
+.world-options { padding: 16px 22px 18px; }
+.world-options .hint { margin: 10px 0 0; }
+.world-actions, .world-choice, .world-name { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.world-name { color: var(--dim); font-weight: 600; font-size: 13px; }
+.world-options > .world-name { margin-bottom: 13px; }
+.world-name input { width: 230px; max-width: 100%; min-width: 0; }
+.world-options .btn { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+.world-options .world-more { margin-left: auto; color: var(--dim); font-size: 13px; }
+.world-more .l-fold { transform: rotate(45deg); }
+.world-more[aria-expanded=true] .l-fold { transform: rotate(225deg); }
+.world-choice { border-top: 1px solid var(--sep); margin-top: 12px; padding-top: 12px; font-size: 14px; }
+.world-choice .l-t { flex: 1 1 240px; gap: 5px; }
+.world-choice select { max-width: 100%; }
+@media (max-width: 620px) {
+  .world-heading, .world-options { padding: 13px 14px; }
+  .world-actions .btn { width: 100%; }
+  .world-actions { gap: 5px; }
+  .world-name input { flex: 1 1 135px; }
+}
 .life-row { display: flex; align-items: flex-start; gap: 9px; padding: 9px 0; border-bottom: 1px solid var(--sep); }
 .life-row:last-child { border-bottom: 0; }
 .life-row .who { font-weight: 650; } .life-row small { color: var(--dim); }

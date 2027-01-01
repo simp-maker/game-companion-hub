@@ -554,17 +554,49 @@ async function saveGoals() {
 function worldAskHtml() {
   const a = S.config.game.mode === "minecraft" && S.status?.worldAsk;
   if (!a) return "";
-  const others = (S.saves || []).filter((x) => x.game === S.config.game.mode && x.name !== S.config.world);
-  return `<div class="card world-ask" data-testid="world-ask"><b>${a.owner ? "다른 세이브의 월드예요" : "처음 보는 마크 월드예요"}</b>
-    <p class="hint" style="margin:6px 0 10px">지금 연 월드: <b>${esc(a.label)}</b><br>${a.owner ? `이 월드는 세이브 <b>${esc(a.owner)}</b>와 연결돼 있어요. 지금 세이브는 <b>${esc(S.config.world)}</b>예요.` : `지금 세이브 <b>${esc(S.config.world)}</b>는 <b>${esc(a.other || "다른 월드")}</b>의 세이브예요.`}<br>지난 월드의 장소 · 상자 · 자원 자리는 지우지 않고 따로 보관해 뒀어요. 그 월드로 돌아가면 다시 써요.</p>
-    <div class="row" style="flex-wrap:wrap;gap:6px">
-      <input type="text" id="worldNewName" value="${esc(a.name || "")}" placeholder="새 세이브 이름" style="width:auto;min-width:160px">
-      <button class="btn small primary" data-act="worldAnswer" data-a="new" title="참여 캐릭터 · 페르소나 · 월드 정보와 다른 앱에서 가져온 기억은 가져가고, 사람들 · 장소 · 목표 · 기억은 새로 시작해요">새 세이브로 시작</button>
-      ${a.owner ? `<button class="btn small" data-act="worldAnswer" data-a="pick" data-name="${esc(a.owner)}">'${esc(a.owner)}' 세이브로</button>` : ""}
-      <button class="btn small" data-act="worldAnswer" data-a="link" title="기억과 관계는 이어 가고, 장소 · 상자 · 자원 자리는 이 월드 것을 새로 모아요. 예전 월드로 돌아가면 그 월드 것을 다시 써요">'${esc(S.config.world)}'를 이 월드 세이브로</button>
-      ${others.length ? `<select id="worldPick" aria-label="다른 세이브" style="width:auto;min-width:120px">${others.map((x) => `<option>${esc(x.name)}</option>`).join("")}</select><button class="btn small" data-act="worldAnswer" data-a="pickSel">고른 세이브로</button>` : ""}
-      <button class="btn small ghost" data-act="worldAnswer" data-a="once" title="이 세션 동안만 지금 세이브로 써요 (연결은 안 바꿔요)">이번만 지금 세이브로</button>
-    </div></div>`;
+  const current = S.config.world, saves = S.saves || [];
+  const others = saves.filter(s => s.game === "minecraft" && s.name !== current && s.name !== a.owner);
+  const pack = a.key?.split("/")[0] || "";
+  const world = a.name || a.label;
+  const finalSound = name => /[가-힣]$/.test(name) ? (name.charCodeAt(name.length - 1) - 0xac00) % 28 : 0;
+  const copula = name => finalSound(name) ? "이에요" : "예요";
+  const ownerEnding = [0, 8].includes(finalSound(a.owner || "")) ? "로" : "으로";
+  const base = (world.trim() || "새 세이브").slice(0, 60);
+  let suggested = base;
+  for (let n = 2; saves.some(s => s.name === suggested); n++) {
+    const suffix = " " + n;
+    suggested = base.slice(0, 60 - suffix.length) + suffix;
+  }
+  const newName = `<label class="world-name">새 세이브 이름<input id="worldNewName" type="text" maxlength="60" value="${esc(suggested)}"></label>`;
+  const create = `<button class="btn${a.owner ? "" : " primary"}" data-act="worldAnswer" data-a="new">새 세이브 만들기</button>`;
+  return `<section class="world-ask" data-testid="world-ask" aria-labelledby="worldQuestion">
+    <div class="world-heading">
+      <div><b>세이브 선택</b>${pack ? " · " + esc(pack) : ""}</div>
+      <h2 id="worldQuestion">‘${esc(world)}’에서 ${a.owner ? "하던 이야기를 이어갈까요?" : "새 이야기를 시작할까요?"}</h2>
+      <p>${a.owner ? `이 월드에 연결된 세이브는 <b>${esc(a.owner)}</b>${copula(a.owner)}. 지금 선택한 세이브는 <b>${esc(current)}</b>${copula(current)}.`
+        : `처음 여는 월드예요. 새 세이브를 만들면 <b>${esc(current)}</b>의 기억과 관계는 따로 보관돼요.`}</p>
+    </div>
+    <div class="world-options">
+      ${a.owner ? "" : newName}
+      <div class="world-actions">
+        ${a.owner ? `<button class="btn primary" data-act="worldAnswer" data-a="pick" data-name="${esc(a.owner)}">‘${esc(a.owner)}’${ownerEnding} 이어하기</button>` : create}
+        <button class="btn" data-act="worldAnswer" data-a="once">이번만 ‘${esc(current)}’ 사용</button>
+        <button class="btn ghost world-more" data-act="worldMore" aria-controls="worldChoices" aria-expanded="false">다른 선택 보기<span class="l-fold"></span></button>
+      </div>
+      <p class="hint">‘이번만’을 고르면 월드와 세이브의 연결은 바뀌지 않아요.</p>
+      <div id="worldChoices" hidden>
+        <div class="world-choice">
+          <span class="l-t"><b>지금 세이브의 기억과 관계 이어가기</b><small>이 월드를 ‘${esc(current)}’에 연결해요. 이전 월드의 장소와 상자 위치는 따로 보관해요.</small></span>
+          <button class="btn small" data-act="worldAnswer" data-a="link">‘${esc(current)}’에 연결</button>
+        </div>
+        ${others.length ? `<div class="world-choice">
+          <label class="l-t">다른 세이브에 연결<select id="worldPick">${others.map(s => `<option>${esc(s.name)}</option>`).join("")}</select></label>
+          <button class="btn small" data-act="worldAnswer" data-a="pickSel">고른 세이브에 연결</button>
+        </div>` : ""}
+        ${a.owner ? `<div class="world-choice"><div class="l-t"><b>별도의 이야기 시작하기</b><small>기존 세이브를 남겨 두고 새 세이브에 이 월드를 연결해요.</small>${newName}</div>${create}</div>` : ""}
+      </div>
+    </div>
+  </section>`;
 }
 // v0.135.0: the same question on every other page and in the browser tab's name, until it is answered
 function drawWorldBar() {
@@ -1249,9 +1281,28 @@ function loadSetup(after) {
   api("GET", "/api/setup").then((r) => { lists.setup = r; }).catch(() => { lists.setup = { games: [], error: true }; }).finally(() => { lists.setupLoading = false; after(); });
 }
 const NEED_LABEL = { base: "기본", chat: "채팅 연결", body: "몸" };
+const installingCompanions = new Set();
+const preparingPacks = new Set();
+function companionInstallButton(game, off = "") {
+  const plan = game.companionInstall;
+  const busy = installingCompanions.has(plan.token);
+  return `<button class="btn small primary" data-act="installCompanions" data-inst="${esc(game.name)}" data-token="${esc(plan.token)}" data-names="${esc(plan.missing.join(" · "))}" ${busy ? "disabled" : off}>${busy ? "설치 중…" : "동료 모드 설치"}</button>`;
+}
+function companionInstallRow(game, off = "") {
+  const {pe, p2n} = game.mods, plan = game.companionInstall;
+  const installed = [pe && "PlayerEngine " + pe, p2n && "Player2NPC " + p2n].filter(Boolean);
+  const label = installed.length === 2 ? "설치됨" : installed.length ? "일부 설치됨" : "없음";
+  const detail = [installed.join(" · "), plan?.reason || (plan?.missing ? "설치할 항목 · " + plan.missing.join(" · ") : "")].filter(Boolean).join(" — ");
+  return `<div class="lrow" data-testid="companion-mods">
+    <span class="l-t"><b>동료 모드 <span class="tag ${plan ? "" : "ok"}">${label}</span></b>
+      <small>${plan?.missing ? "캐릭터가 월드에 등장해 움직여요.<br>" : ""}${esc(detail)}</small></span>
+    ${plan?.missing ? companionInstallButton(game, off) : ""}</div>`;
+}
 function compatHtml(g, { script = true } = {}) {
   if (!g) return "";
-  return `<div class="group" data-testid="compat">${g.checks.filter((c) => script || c.key !== "script").map((c) => `<div class="lrow flat-ic">${stateIc(c.state)}<span class="l-t"><b>${esc(c.label)} <span class="need-tag">${NEED_LABEL[c.need] || ""}</span></b><small>${esc(c.text)}</small></span></div>`).join("")}
+  const checks = g.checks.filter(c => c.need !== "body" && (script || c.key !== "script"));
+  return `<div class="group" data-testid="compat">${checks.map((c) => `<div class="lrow flat-ic">${stateIc(c.state)}<span class="l-t"><b>${esc(c.label)} <span class="need-tag">${NEED_LABEL[c.need] || ""}</span></b><small>${esc(c.text)}</small></span></div>`).join("")}
+    ${companionInstallRow(g)}
     ${script && g.checks.some((c) => c.key === "script" && c.state === "warn") ? `<div class="lrow"><span class="l-t"><b>허브 스크립트 넣기</b><small>게임을 끄고 누른 뒤 다시 켜 주세요</small></span><button class="btn small primary" data-act="setupScript" data-inst="${esc(g.name)}">${g.checks.find((c) => c.key === "script").text.startsWith("예전") ? "업데이트" : "넣기"}</button></div>` : ""}</div>`;
 }
 const verLine = (g) => [g.launcherName, g.mc || "버전 모름", g.loader ? `${g.loader === "neoforge" ? "NeoForge" : g.loader[0].toUpperCase() + g.loader.slice(1)} ${g.loaderVersion}`.trim() : "", g.mods.modsFound ? `모드 ${g.mods.count}개` : "mods 폴더 없음"].filter(Boolean).join(" · ");
@@ -2456,7 +2507,7 @@ function renderGame(root=main) {
   const cur = S.config.game.minecraft.logPath;
   if (cur && !S.logs.some((l) => l.path === cur)) logOpts.push([cur, cur]);
   root.innerHTML = pageHead("게임 연결", `허브가 게임을 읽고, 캐릭터 몸이 허브를 두뇌로 쓰게 이어 주는 곳이에요. 읽을 게임 · 설정은 세이브 <b>${esc(S.config.world)}</b>에 따로 기억돼요 (게임 폴더 위치만 모든 세이브 공통).`) +
-    (root === main && isMc ? patchNotice(true) : "") +
+    (root === main && isMc ? otherScriptNotice() + patchNotice() : "") +
     `<div class="group">${mcRow("게임을 켜면 세션 자동 시작", "월드에 들어가거나 친구가 허브에 물어보면 시작해요. 직접 세션 종료를 누르면 그 게임을 끌 때까지는 다시 안 켜요", "autoSession")}
       ${numRow("게임을 끄면 세션 끝내기 (분)", "이만큼 지나면 끝내고 기억을 정리해요. 0이면 저절로 끝내지 않아요", `${mc}.autoStopMin`)}
       ${mcRow("다시 켜면 원래 있던 자리로", "끄면 모두 내 옆에 나타나요. 따라오던 친구는 그대로 옆에 있어요", "keepSpots")}
@@ -2513,22 +2564,38 @@ function updatePackCount() {
   apply.disabled=!n;
   apply.textContent=n?n+"개 적용":"선택 적용";
 }
+const openPackFixes = new Set();
+function setPatchDetails(button, open) {
+  if (open) openPackFixes.add(button.dataset.inst);
+  else openPackFixes.delete(button.dataset.inst);
+  button.setAttribute("aria-expanded", String(open));
+  button.closest(".pack-fixes").classList.toggle("open", open);
+}
 function instancesCard() {
   const v = lists.instances;
   if (!v) { api("GET", "/api/instances").then((r) => { lists.instances = r; if (tab === "game") render(); }).catch(() => {}); return sec("게임팩 · 모드", "불러오는 중…", ""); }
   const KIT = { patched: ["ok", "넣음"], original: ["", "안 넣음"], other: ["warn", "버전 다름"], none: ["", "해당 모드 없음"] };
   // v0.57.0: one inset list per game - the name with its state, then one row per thing to do (buttons on the right)
-  const insts = [...v.instances].sort((x, y) => (y.current ? 1 : 0) - (x.current ? 1 : 0) || natCmp(x.name, y.name));
+  const pending = i => i.recommended.length || (i.script.installed && !i.script.current);
+  const insts = [...v.instances].sort((x, y) => Number(y.current) - Number(x.current) || Number(!!pending(y)) - Number(!!pending(x)) || natCmp(x.name, y.name));
   const rows = insts.map((i) => {
-    const m = i.mods, sc = i.current ? S.bridge.chat : i.script;
-    const off = i.running ? 'disabled title="게임을 끈 다음 눌러 주세요"' : "";
-    const bodyWord = m.bodyMod ? `동료 모드 ${m.p2n === m.pe ? m.p2n : `${m.p2n} / ${m.pe}`}` : m.p2n || m.pe ? "동료 모드 일부만 있음" : "동료 모드 없음";
-    const scriptWord = !sc.hasKubeJS ? "KubeJS 없음" : !sc.installed ? "게임 연결 스크립트 없음" : !sc.current ? "게임 연결 스크립트 업데이트 필요" : sc.running && sc.running !== sc.stamp ? "스크립트 최신 · 게임 재시작 필요" : "게임 연결 스크립트 최신";
-    const level = !m.bodyMod && !sc.installed ? "off" : (sc.hasKubeJS && !(sc.installed && sc.current)) || (m.bodyMod && !m.architectury) || (i.servercore?.found && !i.servercore.ok) ? "warn" : "ok";
-    const kits = v.kits.filter((k) => (i.kits[k.id] || "none") !== "none").map((k) => {
+    const m = i.mods, sc = i.current ? S.bridge.chat : i.script, plan = i.setup;
+    const busy = preparingPacks.has(i.name);
+    const off = busy || i.running ? 'disabled title="설치가 끝나거나 게임을 끈 뒤 다시 확인해 주세요"' : "";
+    const inst = esc(i.name);
+    const missing = i.companionInstall?.missing;
+    const waiting = sc.running && sc.running !== sc.stamp;
+    const scriptWord = !sc.hasKubeJS ? "KubeJS 없음" : !sc.installed ? "미설치" : !sc.current ? "업데이트 필요" : waiting ? "게임 재시작 필요" : "최신";
+    const scriptAction = sc.hasKubeJS && !sc.current;
+    const bulk = (scope, label) => `<button class="btn small primary" data-act="preparePack" data-inst="${inst}" data-scope="${scope}" ${off}>${busy ? "적용 중…" : label}</button>`;
+    const steps = [missing && "동료 모드", plan.scripts && "게임 연결 스크립트 " + plan.scripts, plan.fixes.length && "서버 패치 " + plan.fixes.length + "개"].filter(Boolean);
+    const status = (word, ok) => `<span class="tag ${ok ? "ok" : "warn"}">${word}</span>`;
+    const applicable = v.kits.filter(k => i.kits[k.id] && i.kits[k.id] !== "none" &&
+      (k.id !== "playerengine-1.4.0-snow" || m.snowRealMagic || i.kits[k.id] === "patched"));
+    const kits = applicable.map((k) => {
       const st = i.kits[k.id] || "none", [cls, word] = KIT[st] || KIT.none;
-      const btn = st === "original" ? `<button class="btn small primary" data-act="kitToggle" data-inst="${esc(i.name)}" data-kit="${esc(k.id)}" ${off}>넣기</button>` : st === "patched" ? `<button class="btn small" data-act="kitToggle" data-inst="${esc(i.name)}" data-kit="${esc(k.id)}" data-revert="1" ${off}>빼기</button>` : "";
       const recommended = i.recommended?.includes(k.id);
+      const btn = st === "original" ? `<button class="btn small${recommended ? " primary" : ""}" data-act="kitToggle" data-inst="${esc(i.name)}" data-kit="${esc(k.id)}" ${off}>넣기</button>` : st === "patched" ? `<button class="btn small" data-act="kitToggle" data-inst="${esc(i.name)}" data-kit="${esc(k.id)}" data-revert="1" ${off}>빼기</button>` : "";
       const hint = k.id === "playerengine-1.4.0-water" ? "상자 열기와 저장 후 종료가 멈추는 문제를 예방해요. 팩 재설치 후 다시 확인하세요."
         : k.id === "playerengine-1.4.0-snow" ? "Snow! Real Magic! 사용 팩 권장 · 동료가 눈 덮인 블록의 도구를 고를 때 강제 종료되는 문제를 막아요."
         : k.id === "playerengine-1.4.0-food" ? "동료가 오렌지 등 먹을 수 있는 블록을 우클릭할 때 강제 종료를 막아요. 몸 모드가 이 아이템을 직접 놓는 동작도 건너뛰어요."
@@ -2536,21 +2603,40 @@ function instancesCard() {
         : k.id === "playerengine-1.4.0-bobber" ? "선택 · 허브 낚시에는 필요 없어요" : "선택 · 모드 수정";
       return `<div class="lrow flat"><span class="l-t"><b title="${esc(k.about || "")}">${esc(k.title)}</b><small>${esc(hint)}</small></span><span class="tag ${recommended ? "warn" : cls}">${recommended ? "권장" : esc(word)}</span>${btn}</div>`;
     }).join("");
+    const server = m.servercore && m.bodyMod && i.servercore?.found ? i.servercore : null;
+    const needed = i.recommended.length;
+    const incompatible = applicable.some(k => i.kits[k.id] === "other") || (server && !server.ok && !server.fixable);
+    const expanded = openPackFixes.has(i.name);
+    const fixLabel = needed ? status(needed + "개 미적용", false) : incompatible ? '<span class="tag">일부 호환되지 않음</span>' : status("필요한 패치 적용됨", true);
+    const fixes = !kits && !server ? "" : `<div class="lgroup pack-fixes${expanded ? " open" : ""}">
+      <div class="lrow lgroup-h">
+        <button class="pack-fix-toggle" data-act="togglePackFixes" data-inst="${inst}" aria-expanded="${expanded}">
+          <span class="l-fold" aria-hidden="true"></span>
+          <span class="l-t"><b>서버 패치 ${fixLabel}</b><small>이 팩에 맞는 패치만 적용해요. 펼쳐서 항목별로 관리할 수 있어요.</small></span>
+        </button>
+        ${needed ? bulk("patches", "서버 패치 적용") : ""}
+      </div>
+      <div class="lgroup-b">
+        ${kits}
+        ${server ? `<div class="lrow flat"><span class="l-t"><b>ServerCore 거리 제한</b><small>${server.ok ? "동료는 거리 제한을 받지 않아요." : server.fixable ? "멀리 떨어진 동료가 느려지는 문제를 고쳐요." : "설정 파일의 형식을 확인해 주세요."}</small></span>${server.ok ? status("적용됨",true) : server.fixable ? `<button class="btn small primary" data-act="instServercore" data-inst="${inst}" ${off}>고치기</button>` : ""}</div>` : ""}
+      </div>
+    </div>`;
     const prof = (id) => (v.profiles.find((p) => p.id === id) || {}).name || id;
-    return `<div class="group-h inst-h">${esc(i.name)}${i.current ? ` <span class="role main">허브가 읽는 게임</span>` : ""}${i.running ? ` <span class="tag warn">켜져 있음</span>` : ""}</div>
-    <div class="group inst" data-testid="inst-${esc(i.name)}">
-      <div class="lrow"><span class="l-t"><b>설치 점검 및 복원</b><small>새로 설치하거나 업데이트한 뒤 설정 비교</small></span>
-        <button class="btn small primary" data-act="packInspect" data-inst="${esc(i.name)}">점검 및 복원</button></div>
-      <div class="lrow">${stateIc(level)}<span class="l-t"><b>${esc(bodyWord)}</b><small>${esc([scriptWord, m.bodyMod && !m.architectury ? "Architectury 없음" : ""].filter(Boolean).join(" · "))}</small></span>
-        ${sc.hasKubeJS && !(sc.installed && sc.current) ? i.current ? `<button class="btn small" data-act="showScripts">게임 연결 스크립트로 이동</button>` : `<button class="btn small primary" data-act="instScript" data-inst="${esc(i.name)}">스크립트 ${sc.installed ? "업데이트" : "넣기"}</button>` : ""}</div>
+    return `<div class="group-h inst-h">${esc(i.name)}${i.current ? ` <span class="role main">허브가 읽는 게임</span>` : ""}${i.running ? ` <span class="tag warn">게임 종료 25초 후 다시 확인하세요</span><button class="btn small" data-act="instRefresh">다시 확인</button>` : ""}</div>
+    <div class="group inst" data-testid="inst-${inst}">
+      ${steps.length > 1 ? `<div class="lrow inst-bundle"><span class="l-t"><b>설치할 항목</b><small>${esc(steps.join(" · "))}</small></span>${bulk("all","필요한 항목 한 번에 설치")}</div>` : ""}
+      ${companionInstallRow(i, off)}
+      <div class="lrow" data-script-pack="${inst}"><span class="l-t"><b>게임 연결 스크립트 ${sc.hasKubeJS ? status(scriptWord, sc.current && !waiting) : `<span class="tag">${scriptWord}</span>`}</b>
+        <small>${!sc.hasKubeJS ? "KubeJS가 있는 팩에서 사용할 수 있어요." : "게임 채팅과 동료 행동, 월드 상태를 허브에 전달해요."}</small></span>
+        ${scriptAction ? i.current ? `<button class="btn small primary" data-act="showScripts">스크립트 ${sc.installed ? "업데이트" : "설치"}로 이동</button>` : `<button class="btn small primary" data-act="instScript" data-inst="${inst}" ${off}>스크립트 ${sc.installed ? "업데이트" : "설치"}</button>` : ""}</div>
+      ${fixes}
       ${(v.profiles || []).length ? `<label class="lrow flat"><span class="l-t"><b>팩 맞춤 규칙</b><small>${i.profile ? `감지: ${esc(prof(i.profile))}` : "감지된 팩 없음"}</small></span>
         <select data-packrules="${esc(i.name)}" aria-label="팩 맞춤 규칙">${[["auto", `자동${i.profile ? ` (${prof(i.profile)})` : " (없음)"}`], ...v.profiles.map((p) => [p.id, p.name]), ["off", "끔"]].map(([k, t]) => `<option value="${esc(k)}" ${i.rules === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>` : ""}
-      ${i.servercore?.found && !i.servercore.ok ? `<div class="lrow flat"><span class="l-t"><b>ServerCore 거리 제한</b><small>16칸 넘게 떨어진 동료가 1초에 한 번만 움직여요 (멀어지면 엄청 느려짐)</small></span>${i.recommended?.includes("servercore") ? '<span class="tag warn">권장</span>' : ""}<button class="btn small primary" data-act="instServercore" data-inst="${esc(i.name)}">고치기</button></div>` : i.servercore?.found ? `<div class="lrow flat"><span class="l-t"><b>ServerCore 거리 제한</b><small>동료는 빠져 있어요 ✓</small></span></div>` : ""}
-      ${kits}
-    </div>
-    ${m.bodyMod ? "" : `<p class="group-f">동료 모드가 없으면 캐릭터는 허브 목소리로만 말해요. 몸으로 움직이려면 이 팩의 mods 폴더에 Player2NPC · PlayerEngine (1.4.0) · Architectury를 넣어 주세요.</p>`}`;
+      <div class="lrow"><span class="l-t"><b>설치 점검 및 복원</b><small>팩을 다시 설치했거나 업데이트했다면 저장한 설정과 비교해 보세요.</small></span>
+        <button class="btn small pack-review" data-act="packInspect" data-inst="${inst}">점검 및 복원</button></div>
+    </div>`;
   }).join("");
-  return sec("게임팩 · 모드", "게임을 끄고 대상 팩의 ‘점검 및 복원’을 누르세요. 재설치 전에는 동료 설정을 저장하고, 설치 후에는 달라진 설정만 골라 적용할 수 있어요. 모드 파일 패치는 별도로 관리해요.", `${rows || `<p class="hint">인스턴스를 찾지 못했어요 (위의 'CurseForge 인스턴스 폴더' 확인).</p>`}
+  return sec("게임팩 · 모드", "게임을 완전히 종료한 뒤 사용할 팩에서 설치하세요. 한 번에 설치할 때는 적용할 항목을 먼저 보여드려요.", `${rows || `<p class="hint">인스턴스를 찾지 못했어요 (위의 'CurseForge 인스턴스 폴더' 확인).</p>`}
     <div class="row" style="margin-top:14px"><button class="btn small" data-act="instRefresh">다시 보기</button></div>
     <details><summary>허브 자동 관리 설정</summary>
       ${row("팩 업데이트 뒤 친구가 느려지는 것 막기", "ServerCore의 거리 제한을 저절로 고쳐요", "config.game.minecraft.servercoreFix")}
@@ -2584,9 +2670,13 @@ const hitId=el=>el.dataset.bind || el.dataset.modset || el.dataset.slot || el.da
 function showHit() {
   if (!hitRow || hitRow.page!==tab || Date.now()>hitRow.until) return void (hitRow=null);
   let row;
-  if (hitRow.patch) {
+  if (hitRow.script) {
+    row = [...main.querySelectorAll("[data-script-pack]")].find(el => el.dataset.scriptPack === hitRow.pack);
+  } else if (hitRow.patch) {
     const el = [...main.querySelectorAll("[data-act=kitToggle],[data-act=instServercore]")].find(x =>
       x.dataset.inst === hitRow.pack && (x.dataset.kit || "servercore") === hitRow.patch);
+    const toggle = el?.closest(".pack-fixes")?.querySelector("[data-act=togglePackFixes]");
+    if (toggle) setPatchDetails(toggle, true);
     row = el?.closest(".lrow");
   } else if (hitRow.key) {
     const el=[...main.querySelectorAll(HIT_FIELDS)].find(x=>hitId(x)===hitRow.key);
@@ -2852,15 +2942,80 @@ const actions = {
   slotPick: (b) => slotSheet(b.dataset.slot, b.dataset.title, b.dataset.empty),
   slotSet: (b) => { S.config.llm.slots[b.dataset.slot] = b.dataset.id; markDirty("config"); $("#modal").hidden = true; render(); },
   worldGo() { openPage("play"); $("#worldAsk")?.scrollIntoView({ block: "nearest" }); },
+  worldMore(el) {
+    const choices = $("#worldChoices");
+    choices.hidden = !choices.hidden;
+    el.setAttribute("aria-expanded", String(!choices.hidden));
+    el.firstChild.textContent = choices.hidden ? "다른 선택 보기" : "다른 선택 접기";
+    const box = $("#worldAsk");
+    box.scrollTop = choices.hidden ? 0 : Math.max(0, el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 8);
+  },
   async worldAnswer(el) {
     let a = el.dataset.a, name = el.dataset.name || "";
-    if (a === "new") name = ($("#worldNewName")?.value || "").trim();
+    if (a === "new") {
+      name = $("#worldNewName").value.trim();
+      if (!name) { $("#worldNewName").focus(); return toast("새 세이브 이름을 적어 주세요.", "error"); }
+    }
     if (a === "pickSel") { a = "pick"; name = $("#worldPick")?.value || ""; }
     try {
       const st = await api("POST", "/api/world-link", { action: a, name });
       Object.assign(S, st); lists.memory = null; logView = null; render(); renderNav();
       toast(a === "once" ? "이번 세션은 지금 세이브로 해요." : `세이브 '${S.config.world}'(으)로 할게요.`, "ok");
     } catch (e) { toast(e.message, "error"); }
+  },
+  togglePackFixes(el) {
+    hitRow = null;
+    setPatchDetails(el, el.getAttribute("aria-expanded") !== "true");
+  },
+  async preparePack(el) {
+    const { inst: instance, scope } = el.dataset;
+    const pack = lists.instances?.instances.find(i => i.name === instance);
+    if (!pack || preparingPacks.has(instance)) return;
+    const all = scope === "all", plan = pack.setup;
+    const items = [];
+    if (all && pack.companionInstall?.missing) items.push("동료 모드 설치 · " + pack.companionInstall.missing.join(", ") + " (Modrinth)");
+    if (all && plan.scripts) items.push("게임 연결 스크립트 " + plan.scripts);
+    for (const key of all ? plan.fixes : pack.recommended) items.push(patchNames[key] || key);
+    if (!items.length || !await askDialog({title: "‘" + instance + "’에 적용할까요?", ok: "선택한 팩에 적용",
+      text:items.map(t => "• " + t).join("\n") + "\n\n게임을 완전히 끄고 진행해 주세요. 완료한 항목은 도중에 오류가 생겨도 유지돼요."})) return;
+    hitRow = null;
+    preparingPacks.add(instance);
+    el.closest(".inst").querySelectorAll("button").forEach(b => b.disabled = true);
+    el.textContent = "적용 중…";
+    try {
+      const result = await api("POST", "/api/instances/prepare", { instance, scope, token:plan.token });
+      toast(instance + "에 " + result.done.length + "개 항목을 적용했어요. 게임을 다시 켜 주세요.", "ok");
+    } catch (err) { toast(err.message, "error"); }
+    finally {
+      preparingPacks.delete(instance);
+      lists.modSettings = null;
+      lists.instances = null;
+      try { await refreshScripts(true); } finally { if (tab === "game" || tab === "setup") render(); }
+    }
+  },
+  async installCompanions(el) {
+    const { inst: instance, token, names } = el.dataset;
+    if (installingCompanions.has(token)) return;
+    if (!await askDialog({ title: "‘" + instance + "’에 동료 모드를 설치할까요?", ok: "설치",
+      text: names + "\n\n마인크래프트를 완전히 종료해 주세요. Modrinth에서 파일을 받아 검증한 뒤 이 팩의 mods 폴더에 추가해요. 게임 연결 스크립트와 서버 패치는 따로 설치해 주세요." })) return;
+    installingCompanions.add(token);
+    el.disabled = true;
+    el.textContent = "설치 중…";
+    try {
+      const result = await api("POST", "/api/instances/companions", { instance, token });
+      toast(instance + "에 " + result.installed.join(" · ") + " 설치 완료. 게임 연결 스크립트와 서버 패치도 확인해 주세요.", "ok");
+    } catch (e) { toast(e.message, "error"); }
+    finally {
+      installingCompanions.delete(token);
+      el.disabled = false;
+      el.textContent = "동료 모드 설치";
+      lists.instances = null;
+      lists.modSettings = null;
+      await refreshScripts(true);
+      lists.setup = null;
+      if (wiz.open && $("#modal .wizard") && wizSteps()[wiz.step] === "game") loadSetup(() => wiz.open && $("#modal .wizard") && wizSteps()[wiz.step] === "game" && wizShow());
+      else if (tab === "game" || tab === "setup") render();
+    }
   },
   async packInspect(el) {
     const instance=el.dataset.inst;
@@ -2902,12 +3057,17 @@ const actions = {
     hitRow = { page:"game", pack:el.dataset.pack, patch:el.dataset.patch, until:Date.now()+5000 };
     openPage("game");
   },
+  showPackScript(el) {
+    hitRow = { page:"game", pack:el.dataset.pack, script:true, until:Date.now()+5000 };
+    openPage("game");
+  },
   showScripts() {
     const row = $("#connectionScripts");
     row?.scrollIntoView({block:"center"});
     row?.querySelector('[data-install="1"]')?.focus({preventScroll:true});
   },
   async instScript(el) {
+    hitRow = null;
     try { lists.instances = await api("POST", "/api/instances/script", { instance: el.dataset.inst }); await refreshScripts(true); render(); toast("게임 연결 스크립트를 넣었어요. 그 게임을 켜면 적용돼요.", "ok"); }
     catch (e) { toast(e.message, "error"); }
   },
@@ -3701,15 +3861,20 @@ function connectionNeed() {
   const title = packs.map(p => p.name + " · " + p.recommended.map(id => patchNames[id]).join(", ")).join("\n");
   return { text:script ? "업데이트" : "패치", title:[script?.title, title].filter(Boolean).join("\n") };
 }
-function patchNotice(settings = false) {
-  const packs = pendingPatches();
-  const optional = settings && lists.patchUpdates?.find(p => p.current && p.optional.length);
-  const pack = packs[0] || optional;
+function otherScriptNotice() {
+  const packs = lists.scriptUpdates || [];
+  if (!packs.length) return "";
+  return `<div class="strip need" role="status" data-testid="other-script-alert"><span class="grow"><b>다른 팩 · 게임 연결 스크립트 업데이트</b>
+    <small>해당 팩을 사용할 때 업데이트하세요. 지금 읽는 게임은 그대로예요.</small></span>
+    ${packs.map(name => `<button class="btn small primary" data-act="showPackScript" data-pack="${esc(name)}">${esc(name)}에서 보기</button>`).join("")}</div>`;
+}
+function patchNotice() {
+  const packs = pendingPatches(), pack = packs[0];
   if (!pack) return "";
-  const ids = packs.length ? pack.recommended : pack.optional;
-  const label = !packs.length ? "선택 패치" : pack.current ? "권장 패치" : "다른 팩 권장 패치";
+  const ids = pack.recommended;
+  const label = pack.current ? "서버 패치" : "다른 팩 서버 패치";
   const more = packs.length > 1 ? " 외 " + (packs.length - 1) + "개 팩" : "";
-  const hint = !packs.length ? "허브 낚시에는 필요 없어요." : pack.running ? "게임을 완전히 종료한 뒤 적용해 주세요." : "게임을 켜기 전에 확인해 주세요.";
+  const hint = pack.running ? "게임을 완전히 종료한 뒤 적용해 주세요." : "게임을 켜기 전에 확인해 주세요.";
   return `<div class="strip need" role="status" data-testid="patch-alert"><span class="grow"><b>${label} · ${esc(pack.name)}${more}</b><small>${esc(ids.map(id => patchNames[id]).join(" · "))} — ${hint}</small></span><button type="button" class="btn small primary" data-act="showPatch" data-pack="${esc(pack.name)}" data-patch="${esc(ids[0])}">패치 보기</button></div>`;
 }
 const pageNeed = (id) => id === "game" ? connectionNeed() : id === "setup" || id === "hub" && setOf(tab) !== "hub" ? setupNeed() : null;

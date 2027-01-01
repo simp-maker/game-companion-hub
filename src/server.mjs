@@ -27,7 +27,7 @@ import { ModBrain } from "./modbrain.mjs";
 import { readModSettings, writeModSettings, syncCommandFallback } from "./bridge.mjs";
 import { WATCH_PRESETS } from "./watch-presets.mjs";
 import { EXTENSION_ORIGIN } from "./film.mjs";
-import { inspectPack, rememberPack, applyPack } from "./pack-setup.mjs";
+import { inspectPack, rememberPack, applyPack, companionPlan, installCompanions, packInstallPlan, applyPackInstall } from "./pack-setup.mjs";
 import { testChimeWav } from "./pcaudio.mjs";
 import { Catalog } from "./catalog.mjs";
 import { instanceMods, listKits, createPatchCheck, applyKit, gameRunningIn, PACK_PROFILES, servercoreFix } from "./modjar.mjs";
@@ -180,9 +180,12 @@ export function createHub(store) {
     return {
       kits: kits.map((k) => ({ id: k.id, title: k.title, about: k.about, mod: k.mod, version: k.version })),
       profiles: Object.values(PACK_PROFILES).map((p) => ({ id: p.id, name: p.name })),
-      instances: games().map(({ dir: d, name }) => {
+      instances: games().map(game => {
+        const { dir: d, name } = game;
         const mods = instanceMods(d), chat = chatStatus(d);
-        return { name, current: Boolean(cur) && path.resolve(d) === path.resolve(cur), running: gameRunningIn(d), mods: { p2n: mods.p2n, pe: mods.pe, kubejs: mods.kubejs, architectury: mods.architectury, bodyMod: mods.bodyMod }, profile: mods.profile || "", rules: String(store.config.game.minecraft.packRules?.[path.basename(d)] ?? "auto"), script: { hasKubeJS: chat.hasKubeJS, installed: chat.installed, current: chat.current }, ...checkPatches(d, mods, kits) };
+        const companionInstall = companionPlan(game), patches = checkPatches(d, mods, kits);
+        const setup = packInstallPlan(game, mods, chat, companionInstall, patches);
+        return { name, companionInstall, setup, current: Boolean(cur) && path.resolve(d) === path.resolve(cur), running: gameRunningIn(d), mods: { p2n: mods.p2n, pe: mods.pe, kubejs: mods.kubejs, architectury: mods.architectury, bodyMod: mods.bodyMod, snowRealMagic: !!mods.snowRealMagic, servercore: !!mods.servercore }, profile: mods.profile || "", rules: String(store.config.game.minecraft.packRules?.[path.basename(d)] ?? "auto"), script: { hasKubeJS: chat.hasKubeJS, installed: chat.installed, current: chat.current }, ...patches };
       }),
     };
   };
@@ -584,6 +587,28 @@ export function createHub(store) {
     }
     // v0.47.3: every game instance: its mods (body mods, KubeJS), the hub's scripts, and the fixes the hub can put into its jars
     if (m === "GET" && p === "/api/instances") return json(res, 200, instancesView());
+    if (m === "POST" && p === "/api/instances/prepare") {
+      const { instance, token, scope } = await readBody(req);
+      const matches = games().filter(g => g.name === instance);
+      if (matches.length !== 1 || !["all", "patches"].includes(scope)) throw new HttpError(400, "대상 팩과 설치 항목을 확인해 주세요.");
+      const game = matches[0];
+      try {
+        const done = await applyPackInstall(game, listKits(kitRoot), checkPatches, token, scope === "patches");
+        if (done.includes("게임 연결 스크립트") && path.resolve(game.dir) === path.resolve(engine.instanceDir() || "")) engine.writeCfg();
+        return json(res, 200, { done });
+      } catch (err) { throw new HttpError(409, err.message); }
+      finally { engine.bodyModAt = 0; }
+    }
+    if (m === "POST" && p === "/api/instances/companions") {
+      const { instance, token } = await readBody(req);
+      const matches = games().filter(g => g.name === instance);
+      if (matches.length !== 1) throw new HttpError(404, "게임 폴더를 다시 확인해 주세요.");
+      try {
+        const installed = await installCompanions(matches[0], token);
+        engine.bodyModAt = 0; // Recheck immediately even if this pack was just scanned.
+        return json(res, 200, { installed });
+      } catch (err) { throw new HttpError(409, err.message); }
+    }
     if (m === "POST" && p === "/api/instances/maintenance") {
       const body = await readBody(req);
       const matches = games().filter(g => g.name === body.instance);
@@ -608,7 +633,10 @@ export function createHub(store) {
     if (m === "GET" && p === "/api/setup") {
       const cur = engine.instanceDir();
       return json(res, 200, {
-        games: games().map((g) => ({ ...gameInfo(g, { script: chatStatus(g.dir) }), log: path.join(g.dir, "logs", "latest.log"), current: Boolean(cur) && path.resolve(g.dir) === path.resolve(cur), running: gameRunningIn(g.dir) }))
+        games: games().map((g) => {
+          const info = gameInfo(g, { script: chatStatus(g.dir) });
+          return { ...info, companionInstall: companionPlan(g, info), log: path.join(g.dir, "logs", "latest.log"), current: Boolean(cur) && path.resolve(g.dir) === path.resolve(cur), running: gameRunningIn(g.dir) };
+        })
           .sort((a, b) => Number(b.current) - Number(a.current) || b.lastPlayed - a.lastPlayed),
         required: REQUIRED, platform: process.platform, node: process.versions.node, port,
       });

@@ -2,8 +2,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { connectionScripts, readModSettings, MOD_SETTINGS, syncCommandFallback } from "./bridge.mjs";
-import { gameRunningIn, instanceMods, servercoreStatus, servercoreAddCompanion, SC_TYPE } from "./modjar.mjs";
+import { connectionScripts, readModSettings, MOD_SETTINGS, syncCommandFallback, installChat, chatStatus } from "./bridge.mjs";
+import { gameRunningIn, instanceMods, servercoreStatus, servercoreAddCompanion, SC_TYPE, recommendedFixes, applyKit, servercoreFix } from "./modjar.mjs";
 import { gameInfo } from "./launchers.mjs";
 
 const presets = "pack-settings.json";
@@ -233,4 +233,163 @@ export function applyPack(store,g,{source,token,actions}) {
     throw err;
   }
   return {count:actions.length,backup:fs.existsSync(backup)?backup:""};
+}
+
+// Pinned Modrinth Forge releases. Neither URLs nor file paths come from the client.
+
+const releases = [
+  { id: "architectury", label: "Architectury API 9.2.14", file: "architectury-9.2.14-forge.jar",
+    source: "lhGA9TYQ/versions/1MKTLiiG", size: 580602,
+    hash: "cf67f2050cafa00f0bee42e6d7bef77fdb808ac4f71742f7b4d6d5c1e6ffb49561a5a252f332d2b78a9767bdb5faa284611790dba303fbdc736ae36d794f61c7" },
+  { id: "playerengine", label: "PlayerEngine 1.4.0", file: "playerengine-forge-1.20.1-1.4.0.jar",
+    source: "nUOXthgN/versions/wFlD9yTq", size: 4488694,
+    hash: "b023be8d9b4555d2c34cf164bb2646309a3ff6db15a8bfab7e3178b4d43f0d695dbd4f1761731d7b0296ef21e4137cab8e821b0186c62279d78bfaffe99ca0c0" },
+  { id: "player2npc", label: "Player2NPC 1.4.0", file: "player2npc-forge-1.20.1-1.4.0.jar",
+    source: "CB68UWRl/versions/IjeXWi8p", size: 1153113,
+    hash: "b7aa3e482f52433575bcbad261944ae82fd1a6b4aff6d760e5248fc454a4f12d7bc2c32c49313fe4fc7c697ca2a060a2b2d528cc9f9ca28da1861d74d659725e" },
+];
+
+function compatible(mod, file) {
+  if (mod.id !== "architectury") return file === mod.file;
+  const v = /^architectury-9\.(\d+)\.(\d+)-forge\.jar$/.exec(file);
+  return v && (+v[1] > 2 || (+v[1] === 2 && +v[2] >= 14));
+}
+
+export function companionPlan(game, info = gameInfo(game)) {
+  if (info.mc !== "1.20.1" || info.loader !== "forge" || !/^47\./.test(info.loaderVersion))
+    return { reason: "Minecraft 1.20.1 · Forge 47.x가 확인된 팩에서 설치할 수 있어요. 버전이 안 보이면 게임을 한 번 실행한 뒤 종료해 주세요." };
+  try {
+    const dir = path.join(game.dir, "mods");
+    if (!fs.lstatSync(dir).isDirectory()) return { reason: "일반 mods 폴더에서만 설치할 수 있어요." };
+    const files = fs.readdirSync(dir, { withFileTypes: true });
+    const missing = [];
+    for (const mod of releases) {
+      const found = files.filter(f => f.name.toLowerCase().startsWith(mod.id) && /\.jar(?:\.disabled|\.off)?$/i.test(f.name));
+      if (!found.length) missing.push(mod.label);
+      else if (found.length !== 1 || !found[0].isFile() || !compatible(mod, found[0].name.toLowerCase()))
+        return { reason: mod.label + "과 충돌할 수 있는 파일이 있어요. 런처에서 버전과 중복, 비활성화 여부를 확인해 주세요. 기존 파일은 유지해요." };
+    }
+    if (!missing.length) return null;
+    const token = hash(JSON.stringify([fs.realpathSync(dir), missing]));
+    return { missing, token };
+  } catch {
+    return { reason: "mods 폴더를 확인할 수 없어요. 게임을 한 번 실행한 뒤 폴더와 접근 권한을 확인해 주세요." };
+  }
+}
+
+async function download(mod) {
+  const signal = AbortSignal.timeout(60000);
+  try {
+    const response = await fetch("https://cdn.modrinth.com/data/" + mod.source + "/" + mod.file, {
+      redirect: "error", signal, headers: { "User-Agent": "GameCompanionHub/0.179 (Minecraft companion installer)" }
+    });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const bytes = Buffer.alloc(mod.size);
+    let offset = 0;
+    for await (const chunk of response.body) {
+      if (offset + chunk.length > bytes.length) throw new Error("파일 크기 불일치");
+      bytes.set(chunk, offset);
+      offset += chunk.length;
+    }
+    if (offset !== mod.size || createHash("sha512").update(bytes).digest("hex") !== mod.hash)
+      throw new Error("파일 검증 실패");
+    return bytes;
+  } catch (err) {
+    throw new Error(mod.label + " 다운로드 실패 (" + (signal.aborted ? "시간 초과" : err.message) + "). 인터넷 연결을 확인하고 다시 시도해 주세요.");
+  }
+}
+
+const installing = new Set();
+export async function installCompanions(game, token) {
+  const dir = path.join(game.dir, "mods");
+  function recheck() {
+    if (gameRunningIn(game.dir)) throw new Error("게임을 완전히 끄고 25초 뒤 다시 시도해 주세요.");
+    const plan = companionPlan(game);
+    if (plan?.reason) throw new Error(plan.reason);
+    if (!plan || !token || plan.token !== token) throw new Error("팩 또는 설치 목록이 바뀌었어요. 다시 확인해 주세요.");
+    return plan;
+  }
+  const plan = recheck();
+  if (installing.has(plan.token)) throw new Error("이 팩에 이미 설치 중이에요.");
+  installing.add(plan.token);
+  try {
+    const pending = [];
+    for (const mod of releases) if (plan.missing.includes(mod.label))
+      pending.push({ file: mod.file, bytes: await download(mod) });
+    recheck();
+    // Stage complete files on the same volume. linkSync publishes without replacing an existing jar.
+    const stage = fs.mkdtempSync(path.join(dir, ".hub-install-"));
+    const added = [];
+    try {
+      for (const { file, bytes } of pending) fs.writeFileSync(path.join(stage, file), bytes, { flag: "wx" });
+      for (const { file } of pending) {
+        const target = path.join(dir, file);
+        fs.linkSync(path.join(stage, file), target);
+        added.push(target);
+      }
+    } catch (err) {
+      for (const target of added.reverse()) {
+        const staged = fs.statSync(path.join(stage, path.basename(target)), { bigint: true });
+        const current = fs.lstatSync(target, { bigint: true, throwIfNoEntry: false });
+        if (current && current.dev === staged.dev && current.ino === staged.ino) fs.unlinkSync(target);
+      }
+      throw new Error("동료 모드를 저장하지 못했어요. mods 폴더의 권한, 중복 파일과 하드 링크 지원을 확인해 주세요. (" + err.code + ")");
+    } finally {
+      fs.rmSync(stage, { recursive: true, force: true });
+    }
+    return plan.missing;
+  } finally {
+    installing.delete(plan.token);
+  }
+}
+
+// Confirm the exact work list for a single pack. Never accept arbitrary kit ids from a bulk request.
+export function packInstallPlan(game, mods, chat, companions, patches) {
+  const scripts = chat.hasKubeJS && !chat.current ? (chat.installed ? "업데이트" : "설치") : "";
+  const states = !mods.pe && companions?.missing
+    ? Object.fromEntries(Object.keys(patches.kits).map(id => [id, "original"])) : patches.kits;
+  const fixes = recommendedFixes({ ...mods, bodyMod: mods.bodyMod || !!companions?.missing }, states, patches.servercore);
+  const token = hash(JSON.stringify([path.resolve(game.dir), companions?.token, scripts, fixes]));
+  return { scripts, fixes, token };
+}
+
+export async function applyPackInstall(game, kits, checkPatches, token, patchesOnly) {
+  const { dir } = game;
+  const ensureClosed = () => {
+    if (gameRunningIn(dir)) throw new Error("게임을 완전히 종료하고 25초 뒤 다시 시도해 주세요.");
+  };
+  ensureClosed();
+  const mods = instanceMods(dir), companions = companionPlan(game);
+  const patches = checkPatches(dir, mods, kits);
+  const plan = packInstallPlan(game, mods, chatStatus(dir), companions, patches);
+  if (token !== plan.token) throw new Error("팩의 설치 상태가 바뀌었어요. 목록을 다시 확인해 주세요.");
+  const done = [];
+  try {
+    if (!patchesOnly && companions?.missing) done.push(...await installCompanions(game, companions.token));
+    ensureClosed();
+    if (!patchesOnly && plan.scripts && !chatStatus(dir).current) {
+      installChat(dir);
+      done.push("게임 연결 스크립트");
+    }
+    const expected = patchesOnly ? patches.recommended : plan.fixes;
+    const current = checkPatches(dir, instanceMods(dir), kits);
+    for (const id of expected) {
+      if (!current.recommended.includes(id)) {
+        if (current.kits[id] === "patched" || (id === "servercore" && current.servercore.ok)) continue;
+        throw new Error("권장 패치 대상이 바뀌었어요. 목록을 다시 확인해 주세요.");
+      }
+      ensureClosed();
+      if (id === "servercore") {
+        if (!servercoreFix(dir)) throw new Error("ServerCore 설정을 확인해 주세요.");
+        done.push("ServerCore 거리 제한");
+      } else {
+        const kit = kits.find(k => k.id === id);
+        applyKit(kit, dir);
+        done.push(kit.title);
+      }
+    }
+    return done;
+  } catch (e) {
+    throw new Error((done.length ? "완료한 항목은 유지했어요. " + done.join(" · ") + "\n" : "") + e.message);
+  }
 }
